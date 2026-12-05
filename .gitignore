@@ -1,0 +1,16 @@
+# Build output
+build/
+dist/
+build.log
+build.log.*
+
+# Signing material – never commit keys or certificates
+*.p12
+*.pem
+*.cer
+
+# Local signing state
+.signing-state
+
+# macOS
+.DS_Store

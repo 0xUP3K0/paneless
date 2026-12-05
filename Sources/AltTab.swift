@@ -1,0 +1,641 @@
+// Paneless – Alt-Tab switcher: window list, live previews (ScreenCaptureKit) and keyboard handling.
+// https://github.com/0xUP3K0/paneless · MIT License
+
+import Cocoa
+import SwiftUI
+import ScreenCaptureKit
+import Carbon.HIToolbox
+
+// Private but widely used (AltTab, Rectangle …): maps an AX window to its CGWindowID.
+@_silgen_name("_AXUIElementGetWindow")
+func _AXUIElementGetWindow(_ element: AXUIElement, _ identifier: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+// MARK: - Window model
+
+struct WindowInfo: Identifiable {
+    let id: CGWindowID
+    let pid: pid_t
+    let appName: String
+    let title: String
+    let frame: CGRect          // CG/AX coordinates (top-left origin)
+    let icon: NSImage?
+    var isMinimized: Bool = false
+    var axWindow: AXUIElement? = nil
+
+    var displayTitle: String { title.isEmpty ? appName : title }
+}
+
+enum WindowEnumerator {
+    /// Visible windows on the current Space, front-to-back (= most recently used first).
+    static func onScreenWindows() -> [WindowInfo] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                    kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var apps: [pid_t: NSRunningApplication] = [:]
+        var result: [WindowInfo] = []
+
+        for w in list {
+            guard (w[kCGWindowLayer as String] as? Int) == 0,
+                  let number = w[kCGWindowNumber as String] as? NSNumber,
+                  let pidNumber = w[kCGWindowOwnerPID as String] as? NSNumber,
+                  let boundsDict = w[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  bounds.width >= 80, bounds.height >= 50 else { continue }
+            let pid = pid_t(pidNumber.int32Value)
+            if let alpha = w[kCGWindowAlpha as String] as? Double, alpha < 0.05 { continue }
+
+            let app = apps[pid] ?? NSRunningApplication(processIdentifier: pid)
+            guard let app, app.activationPolicy == .regular else { continue }
+            apps[pid] = app
+
+            result.append(WindowInfo(
+                id: CGWindowID(number.uint32Value),
+                pid: pid,
+                appName: app.localizedName ?? (w[kCGWindowOwnerName as String] as? String ?? ""),
+                title: w[kCGWindowName as String] as? String ?? "",
+                frame: bounds,
+                icon: app.icon))
+        }
+        return result
+    }
+
+    static func windowID(of element: AXUIElement) -> CGWindowID? {
+        var id: CGWindowID = 0
+        return _AXUIElementGetWindow(element, &id) == .success && id != 0 ? id : nil
+    }
+
+    /// Minimized windows of all regular apps (runs on a background queue).
+    static func minimizedWindows(apps: [(pid_t, String)], excluding known: Set<CGWindowID>) -> [WindowInfo] {
+        var out: [WindowInfo] = []
+        for (pid, name) in apps {
+            let appElement = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(appElement, 0.15)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value) == .success,
+                  let windows = value as? [AXUIElement] else { continue }
+            for w in windows {
+                var minimized: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &minimized) == .success,
+                      (minimized as? Bool) == true,
+                      let id = windowID(of: w), !known.contains(id) else { continue }
+                var title: CFTypeRef?
+                AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &title)
+                out.append(WindowInfo(id: id, pid: pid, appName: name, title: (title as? String) ?? "",
+                                      frame: .zero, icon: nil, isMinimized: true, axWindow: w))
+            }
+        }
+        return out
+    }
+}
+
+// MARK: - Bringing a window to the front
+
+@MainActor
+enum WindowFocuser {
+    static func focus(_ info: WindowInfo) {
+        if info.pid == getpid() {
+            if let w = NSApp.windows.first(where: { $0.windowNumber == Int(info.id) }) {
+                if w.isMiniaturized { w.deminiaturize(nil) }
+                NSApp.activate()
+                w.makeKeyAndOrderFront(nil)
+            }
+            return
+        }
+        let appElement = AXUIElementCreateApplication(info.pid)
+        let window = info.axWindow ?? findAXWindow(appElement: appElement, info: info)
+
+        if let w = window {
+            var minimized: CFTypeRef?
+            if AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &minimized) == .success,
+               (minimized as? Bool) == true {
+                AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+            AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        }
+        AXUIElementSetAttributeValue(appElement, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        NSRunningApplication(processIdentifier: info.pid)?.activate(options: [])
+        if let w = window { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
+    }
+
+    static func axWindow(for info: WindowInfo) -> AXUIElement? {
+        info.axWindow ?? findAXWindow(appElement: AXUIElementCreateApplication(info.pid), info: info)
+    }
+
+    private static func findAXWindow(appElement: AXUIElement, info: WindowInfo) -> AXUIElement? {
+        var value: CFTypeRef?
+        var status = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value)
+        if status != .success {
+            usleep(40_000) // some apps only answer the second request
+            status = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value)
+        }
+        guard status == .success, let windows = value as? [AXUIElement] else { return nil }
+        if let match = windows.first(where: { WindowEnumerator.windowID(of: $0) == info.id }) { return match }
+        // Fallback: same frame
+        return windows.first { w in
+            guard let f = WindowManager.shared.frame(of: w) else { return false }
+            return f.approxEqual(info.frame)
+        }
+    }
+}
+
+// MARK: - Live previews (ScreenCaptureKit, needs Screen Recording permission)
+
+@MainActor
+final class ThumbnailProvider {
+    static let shared = ThumbnailProvider()
+    private var cache: [CGWindowID: NSImage] = [:]
+    private var askedThisLaunch = false
+    private(set) var isCapturing = false
+    /// Set when ScreenCaptureKit refused (no Screen Recording permission).
+    private(set) var permissionDenied = false
+
+    func cached(for ids: [CGWindowID]) -> [CGWindowID: NSImage] {
+        var out: [CGWindowID: NSImage] = [:]
+        for id in ids { if let img = cache[id] { out[id] = img } }
+        return out
+    }
+
+    /// Captures the current content of the given windows in parallel.
+    func capture(ids: [CGWindowID], tileWidth: CGFloat,
+                 update: @escaping @MainActor (CGWindowID, NSImage) -> Void,
+                 completion: (@MainActor () -> Void)? = nil) {
+        guard !ids.isEmpty, !isCapturing else { completion?(); return }
+        if !CGPreflightScreenCaptureAccess() && !askedThisLaunch {
+            askedThisLaunch = true
+            _ = CGRequestScreenCaptureAccess()
+        }
+        isCapturing = true
+        Task { @MainActor in
+            defer {
+                self.isCapturing = false
+                completion?()
+            }
+            let content: SCShareableContent
+            do {
+                content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                self.permissionDenied = false
+            } catch {
+                self.permissionDenied = true
+                return
+            }
+            let wanted = Set(ids)
+            let targets = content.windows.filter { wanted.contains($0.windowID) }
+
+            await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
+                for window in targets {
+                    group.addTask { await ThumbnailProvider.grab(window, tileWidth: tileWidth) }
+                }
+                for await (id, cg) in group {
+                    guard let cg else { continue }
+                    let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                    self.cache[id] = image
+                    update(id, image)
+                }
+            }
+            if self.cache.count > 300 { self.cache.removeAll() }
+        }
+    }
+
+    nonisolated static func grab(_ window: SCWindow, tileWidth: CGFloat) async -> (CGWindowID, CGImage?) {
+        let f = window.frame
+        guard f.width > 1, f.height > 1 else { return (window.windowID, nil) }
+        let factor = min(2, (tileWidth * 2) / f.width)
+        let config = SCStreamConfiguration()
+        config.width = max(1, Int(f.width * factor))
+        config.height = max(1, Int(f.height * factor))
+        config.showsCursor = false
+        if #available(macOS 14.2, *) { config.ignoreShadowsSingleWindow = true }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return (window.windowID, image)
+    }
+}
+
+// MARK: - Switcher UI
+
+@MainActor
+final class SwitcherModel: ObservableObject {
+    @Published var items: [WindowInfo] = []
+    @Published var thumbnails: [CGWindowID: NSImage] = [:]
+    @Published var selected: Int = 0
+    @Published var tileWidth: CGFloat = 220
+    @Published var columns: Int = 1
+    @Published var previewsUnavailable = false
+    var onPick: ((Int) -> Void)?
+
+    var rows: [[Int]] {
+        let cols = max(columns, 1)
+        return stride(from: 0, to: items.count, by: cols).map { Array($0..<min($0 + cols, items.count)) }
+    }
+
+    var selectedItem: WindowInfo? { items.indices.contains(selected) ? items[selected] : nil }
+
+    func step(_ delta: Int) {
+        guard !items.isEmpty else { return }
+        selected = ((selected + delta) % items.count + items.count) % items.count
+    }
+}
+
+struct VisualEffectBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .hudWindow
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+@MainActor
+struct SwitcherView: View {
+    @ObservedObject var model: SwitcherModel
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if model.previewsUnavailable {
+                Button {
+                    openScreenRecordingSettings()
+                } label: {
+                    Label("Live previews need Screen Recording permission – click to open System Settings, then relaunch the app.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.orange)
+            }
+            if model.items.isEmpty {
+                Text("No open windows").font(.headline).foregroundStyle(.secondary).padding(30)
+            }
+            ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 12) {
+                    ForEach(row, id: \.self) { idx in
+                        if idx < model.items.count { tile(idx) }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(VisualEffectBackground())
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+    }
+
+    private func tile(_ idx: Int) -> some View {
+        let item = model.items[idx]
+        return WindowTile(item: item, thumbnail: model.thumbnails[item.id],
+                          width: model.tileWidth, selected: idx == model.selected)
+            .onTapGesture { model.onPick?(idx) }
+    }
+}
+
+/// One window preview (used by the Alt-Tab switcher and Snap Assist).
+@MainActor
+struct WindowTile: View {
+    let item: WindowInfo
+    let thumbnail: NSImage?
+    let width: CGFloat
+    let selected: Bool
+
+    var body: some View {
+        let w = width
+        let h = (w * 0.62).rounded()
+        VStack(spacing: 6) {
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if let img = thumbnail {
+                        Image(nsImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                    } else if let icon = item.icon {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .frame(width: h * 0.55, height: h * 0.55)
+                    }
+                }
+                .frame(width: w, height: h)
+
+                if item.isMinimized {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(4)
+                        .background(Circle().fill(.ultraThinMaterial))
+                        .padding(4)
+                }
+            }
+            HStack(spacing: 6) {
+                if let icon = item.icon {
+                    Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+                }
+                Text(item.displayTitle)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(width: w)
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.28) : Color.clear))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 2))
+        .contentShape(Rectangle())
+    }
+}
+
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+@MainActor
+final class SwitcherPanel {
+    private var panel: NSPanel?
+    private var hosting: FirstMouseHostingView<SwitcherView>?
+
+    var isVisible: Bool { panel?.isVisible ?? false }
+
+    func show(model: SwitcherModel) {
+        if panel == nil {
+            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            p.isFloatingPanel = true
+            p.level = .popUpMenu
+            p.hidesOnDeactivate = false
+            p.backgroundColor = .clear
+            p.isOpaque = false
+            p.hasShadow = true
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+            let h = FirstMouseHostingView(rootView: SwitcherView(model: model))
+            p.contentView = h
+            panel = p
+            hosting = h
+        }
+        fit()
+        panel?.orderFrontRegardless()
+    }
+
+    func fit() {
+        guard let p = panel, let h = hosting else { return }
+        h.layoutSubtreeIfNeeded()
+        let size = h.fittingSize
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        guard let f = screen?.visibleFrame else { return }
+        p.setFrame(NSRect(x: (f.midX - size.width / 2).rounded(), y: (f.midY - size.height / 2).rounded(),
+                          width: size.width, height: size.height), display: true)
+    }
+
+    func hide() { panel?.orderOut(nil) }
+}
+
+// MARK: - Controller (keyboard via CGEventTap, needs Accessibility)
+
+@MainActor
+final class AltTabController {
+    static let shared = AltTabController()
+
+    private var tap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private let model = SwitcherModel()
+    private let panel = SwitcherPanel()
+    private var active = false
+    private var session = 0
+    private var showWork: DispatchWorkItem?
+    private var refreshTimer: Timer?
+    private var firstCaptureDone = false
+
+    private init() {
+        model.onPick = { idx in
+            let c = AltTabController.shared
+            c.model.selected = idx
+            c.commit()
+        }
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        if enabled { start() } else { stop() }
+    }
+
+    /// Re-creates the keyboard hook, e.g. after permissions changed.
+    func restart() {
+        stop()
+        if AppSettings.shared.altTabEnabled { start() }
+    }
+
+    /// macOS can silently disable an event tap – switch it back on.
+    func healthCheck() {
+        if let t = tap, !CGEvent.tapIsEnabled(tap: t) { CGEvent.tapEnable(tap: t, enable: true) }
+    }
+
+    private func start() {
+        guard tap == nil, isTrusted(prompt: false) else { return }
+        let mask: CGEventMask = (CGEventMask(1) << CGEventType.keyDown.rawValue)
+            | (CGEventMask(1) << CGEventType.keyUp.rawValue)
+            | (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
+        guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                        options: .defaultTap, eventsOfInterest: mask,
+                                        callback: { _, type, event, _ in
+            let swallow = MainActor.assumeIsolated { AltTabController.shared.handle(type: type, event: event) }
+            return swallow ? nil : Unmanaged.passUnretained(event)
+        }, userInfo: nil) else {
+            NSLog("\(appDisplayName): could not create event tap")
+            return
+        }
+        tap = t
+        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, t, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+        CGEvent.tapEnable(tap: t, enable: true)
+    }
+
+    private func stop() {
+        cancel()
+        if let t = tap {
+            CGEvent.tapEnable(tap: t, enable: false)
+            CFMachPortInvalidate(t)
+        }
+        if let s = runLoopSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .commonModes) }
+        tap = nil
+        runLoopSource = nil
+    }
+
+    /// Returns true if the event should be swallowed.
+    func handle(type: CGEventType, event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let t = tap { CGEvent.tapEnable(tap: t, enable: true) }
+            return false
+        }
+        let settings = AppSettings.shared
+        guard settings.altTabEnabled, !settings.isRecordingShortcut else { return false }
+
+        let flags = event.flags
+        let trigger = settings.altTabTrigger.flag
+        let triggerHeld = flags.contains(trigger)
+        let allMods: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl]
+        let otherMods = allMods.subtracting(trigger)
+        let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+
+        switch type {
+        case .keyDown:
+            if keyCode == kVK_Tab && triggerHeld && flags.intersection(otherMods).isEmpty {
+                let backwards = flags.contains(.maskShift)
+                if active { model.step(backwards ? -1 : 1) } else { open(backwards: backwards) }
+                return true
+            }
+            guard active else { return false }
+            switch keyCode {
+            case kVK_Escape: cancel()
+            case kVK_LeftArrow: model.step(-1)
+            case kVK_RightArrow: model.step(1)
+            case kVK_UpArrow: model.step(-model.columns)
+            case kVK_DownArrow: model.step(model.columns)
+            case kVK_Return, kVK_Space: commit()
+            default: break
+            }
+            return true
+        case .keyUp:
+            return active
+        case .flagsChanged:
+            if active && !triggerHeld { commit() }
+            return false
+        default:
+            return false
+        }
+    }
+
+    private func open(backwards: Bool) {
+        let settings = AppSettings.shared
+        let windows = WindowEnumerator.onScreenWindows()
+        session += 1
+        let current = session
+        active = true
+
+        model.tileWidth = settings.thumbnailSize.width
+        model.items = windows
+        model.thumbnails = ThumbnailProvider.shared.cached(for: windows.map(\.id))
+        model.selected = windows.count > 1 ? (backwards ? windows.count - 1 : 1) : 0
+        updateColumns()
+
+        // Grab what every window shows right now (in parallel).
+        firstCaptureDone = false
+        ThumbnailProvider.shared.capture(ids: windows.map(\.id), tileWidth: model.tileWidth, update: { id, image in
+            let c = AltTabController.shared
+            guard c.session == current else { return }
+            c.model.thumbnails[id] = image
+        }, completion: {
+            let c = AltTabController.shared
+            guard c.session == current else { return }
+            c.firstCaptureDone = true
+            c.model.previewsUnavailable = ThumbnailProvider.shared.permissionDenied
+        })
+
+        // Like Windows: a quick tap switches immediately without flashing the switcher.
+        // Otherwise it appears as soon as the fresh previews are ready (at most ~0.35 s).
+        scheduleShow(session: current, deadline: Date().addingTimeInterval(0.35), delay: 0.12)
+
+        if settings.altTabIncludeMinimized {
+            let apps = NSWorkspace.shared.runningApplications
+                .filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }
+                .map { ($0.processIdentifier, $0.localizedName ?? "") }
+            let known = Set(windows.map(\.id))
+            DispatchQueue.global(qos: .userInteractive).async {
+                let minimized = WindowEnumerator.minimizedWindows(apps: apps, excluding: known)
+                guard !minimized.isEmpty else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        let c = AltTabController.shared
+                        guard c.active, c.session == current else { return }
+                        let wasEmpty = c.model.items.isEmpty
+                        for (id, image) in ThumbnailProvider.shared.cached(for: minimized.map(\.id)) {
+                            c.model.thumbnails[id] = image // last known content before minimizing
+                        }
+                        c.model.items += minimized.map { info in
+                            WindowInfo(id: info.id, pid: info.pid, appName: info.appName, title: info.title,
+                                       frame: info.frame, icon: NSRunningApplication(processIdentifier: info.pid)?.icon,
+                                       isMinimized: true, axWindow: info.axWindow)
+                        }
+                        if wasEmpty { c.model.selected = 0 }
+                        c.updateColumns()
+                        c.refit()
+                    }
+                }
+            }
+        }
+    }
+
+    private func scheduleShow(session current: Int, deadline: Date, delay: TimeInterval) {
+        let work = DispatchWorkItem {
+            MainActor.assumeIsolated {
+                let c = AltTabController.shared
+                guard c.active, c.session == current else { return }
+                if c.firstCaptureDone || Date() >= deadline {
+                    c.panel.show(model: c.model)
+                    c.refit()
+                    c.startLiveRefresh(session: current)
+                } else {
+                    c.scheduleShow(session: current, deadline: deadline, delay: 0.03)
+                }
+            }
+        }
+        showWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Keeps the previews live while the switcher is open.
+    private func startLiveRefresh(session current: Int) {
+        refreshTimer?.invalidate()
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                let c = AltTabController.shared
+                guard c.active, c.session == current else { timer.invalidate(); return }
+                let ids = c.model.items.filter { !$0.isMinimized }.map(\.id)
+                ThumbnailProvider.shared.capture(ids: ids, tileWidth: c.model.tileWidth, update: { id, image in
+                    guard c.session == current else { return }
+                    c.model.thumbnails[id] = image
+                }, completion: {
+                    guard c.session == current else { return }
+                    c.model.previewsUnavailable = ThumbnailProvider.shared.permissionDenied
+                })
+            }
+        }
+    }
+
+    private func stopLiveRefresh() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+    }
+
+    private func updateColumns() {
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        let available = (screen?.visibleFrame.width ?? 1440) * 0.92 - 32
+        let tileOuter = model.tileWidth + 16
+        let maxCols = max(1, Int((available + 12) / (tileOuter + 12)))
+        model.columns = max(1, min(model.items.count, maxCols))
+    }
+
+    private func refit() {
+        guard panel.isVisible else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { AltTabController.shared.panel.fit() }
+        }
+    }
+
+    private func commit() {
+        guard active else { return }
+        active = false
+        showWork?.cancel()
+        stopLiveRefresh()
+        panel.hide()
+        if let item = model.selectedItem { WindowFocuser.focus(item) }
+    }
+
+    private func cancel() {
+        active = false
+        showWork?.cancel()
+        stopLiveRefresh()
+        panel.hide()
+    }
+}
