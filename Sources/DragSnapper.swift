@@ -154,6 +154,7 @@ final class DragSnapper {
     private var lastCheck = Date.distantPast
     private var currentAction: SnapAction?
     private var currentScreen: NSScreen?
+    private var currentLayout: [SnapAction]?
 
 
     // Dragging our own window (global monitors don't see our own events).
@@ -163,6 +164,7 @@ final class DragSnapper {
     private var ownStart: CGRect = .zero
     private var ownAction: SnapAction?
     private var ownScreen: NSScreen?
+    private var ownLayout: [SnapAction]?
 
     func start() {
         guard monitors.isEmpty else { return }
@@ -201,7 +203,8 @@ final class DragSnapper {
     fileprivate func ownDragTick() {
         guard let w = ownWindow else { endOwnDrag(); return }
         if NSEvent.pressedMouseButtons & 1 != 0 {
-            let (action, screen) = zone(at: NSEvent.mouseLocation)
+            let (action, screen, layout) = resolveTarget(at: NSEvent.mouseLocation)
+            ownLayout = layout
             guard action != ownAction || screen != ownScreen else { return }
             ownAction = action
             ownScreen = screen
@@ -211,10 +214,12 @@ final class DragSnapper {
                 overlay.hide()
             }
         } else {
-            let action = ownAction, screen = ownScreen, start = ownStart
+            let action = ownAction, screen = ownScreen, start = ownStart, layout = ownLayout
             endOwnDrag()
             if let a = action, let s = screen {
                 WindowManager.shared.snapOwnWindow(w, action: a, screen: s, before: start)
+                let zones = layout?.filter { $0 != a } ?? (SnapAssist.complement(of: a).map { [$0] } ?? [])
+                SnapAssist.shared.offer(zones: zones, placedWindow: CGWindowID(w.windowNumber), screen: s)
             }
         }
     }
@@ -225,7 +230,9 @@ final class DragSnapper {
         ownWindow = nil
         ownAction = nil
         ownScreen = nil
+        ownLayout = nil
         overlay.hide()
+        SnapLayoutFlyout.shared.hide()
     }
 
     func stop() {
@@ -243,7 +250,9 @@ final class DragSnapper {
         isWindowDrag = false
         currentAction = nil
         currentScreen = nil
+        currentLayout = nil
         overlay.hide()
+        SnapLayoutFlyout.shared.hide()
     }
 
     private func mouseDown() {
@@ -278,7 +287,8 @@ final class DragSnapper {
             }
         }
 
-        let (action, screen) = zone(at: NSEvent.mouseLocation)
+        let (action, screen, layout) = resolveTarget(at: NSEvent.mouseLocation)
+        currentLayout = layout
         guard action != currentAction || screen != currentScreen else { return }
         currentAction = action
         currentScreen = screen
@@ -292,14 +302,21 @@ final class DragSnapper {
 
     private func mouseUp() {
         let shouldSnap = isWindowDrag
-        let action = currentAction, screen = currentScreen
+        let action = currentAction, screen = currentScreen, layout = currentLayout
         let w = dragWindow, before = startFrame
         reset()
         guard shouldSnap, let a = action, let s = screen, let win = w else { return }
         // Give the system a moment to finish the drag.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
             MainActor.assumeIsolated {
-                WindowManager.shared.perform(a, on: win, preFrame: before, screen: s, flash: false)
+                if let layout {
+                    // Snap Layouts: place this window, then offer windows for the layout's other zones.
+                    WindowManager.shared.perform(a, on: win, preFrame: before, screen: s, offerAssist: false, flash: false)
+                    SnapAssist.shared.offer(zones: layout.filter { $0 != a },
+                                            placedWindow: WindowEnumerator.windowID(of: win), screen: s)
+                } else {
+                    WindowManager.shared.perform(a, on: win, preFrame: before, screen: s, flash: false)
+                }
             }
         }
         // If macOS' own tiling (or the app) moved the window again afterwards, put it back.
@@ -320,6 +337,16 @@ final class DragSnapper {
 
     /// Snap zones: left/right edge → halves, corners → quarters,
     /// top edge → maximize (or thirds), bottom edge → thirds.
+    /// Snap Layouts zone under the cursor (if the flyout is open) wins over the screen-edge zones.
+    private func resolveTarget(at p: CGPoint) -> (SnapAction?, NSScreen?, [SnapAction]?) {
+        if let s = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(p) }),
+           let layoutAction = SnapLayoutFlyout.shared.update(cursor: p, screen: s) {
+            return (layoutAction, s, SnapLayoutFlyout.shared.hoveredLayoutZones)
+        }
+        let (action, screen) = zone(at: p)
+        return (action, screen, nil)
+    }
+
     private func zone(at p: CGPoint) -> (SnapAction?, NSScreen?) {
         guard let s = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(p) }) else {
             return (nil, nil)
@@ -344,9 +371,7 @@ final class DragSnapper {
         else if (atRight && nearBottom) || (atBottom && nearRight) { action = .bottomRight }
         else if atLeft { action = .leftHalf }
         else if atRight { action = .rightHalf }
-        else if atTop {
-            action = AppSettings.shared.topEdge == .maximize ? .maximize : thirds(at: p, in: f)
-        }
+        else if atTop { action = .maximize }
         else if atBottom { action = thirds(at: p, in: f) }
         else { action = nil }
 

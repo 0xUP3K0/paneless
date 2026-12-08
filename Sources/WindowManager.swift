@@ -70,42 +70,52 @@ enum Geometry {
 
     /// Target rectangle (AX coordinates) for an action inside the usable area `v` (AX).
     static func rect(for action: SnapAction, in v: CGRect, current: CGRect) -> CGRect? {
-        let x = v.minX, y = v.minY, w = v.width, h = v.height
-        let landscape = w >= h
-        let r: CGRect
+        // All zones are built from shared, rounded grid lines, so neighbouring windows meet
+        // exactly – no gaps, no overlaps, equal sizes (±1 pt on odd screen sizes).
+        func col(_ from: Int, _ to: Int, of n: Int) -> (CGFloat, CGFloat) {
+            let a = (v.minX + v.width * CGFloat(from) / CGFloat(n)).rounded()
+            let b = (v.minX + v.width * CGFloat(to) / CGFloat(n)).rounded()
+            return (a, b - a)
+        }
+        func row(_ from: Int, _ to: Int, of n: Int) -> (CGFloat, CGFloat) {
+            let a = (v.minY + v.height * CGFloat(from) / CGFloat(n)).rounded()
+            let b = (v.minY + v.height * CGFloat(to) / CGFloat(n)).rounded()
+            return (a, b - a)
+        }
+        func zone(cols c: (CGFloat, CGFloat), rows r: (CGFloat, CGFloat)) -> CGRect {
+            CGRect(x: c.0, y: r.0, width: c.1, height: r.1)
+        }
+        let full = rounded(v)
+        let allCols = (full.minX, full.width), allRows = (full.minY, full.height)
+        let landscape = v.width >= v.height
+        // Thirds run along the long side of the screen.
+        func third(_ from: Int, _ to: Int) -> CGRect {
+            landscape ? zone(cols: col(from, to, of: 3), rows: allRows)
+                      : zone(cols: allCols, rows: row(from, to, of: 3))
+        }
         switch action {
-        case .leftHalf: r = CGRect(x: x, y: y, width: w / 2, height: h)
-        case .rightHalf: r = CGRect(x: x + w / 2, y: y, width: w / 2, height: h)
-        case .topHalf: r = CGRect(x: x, y: y, width: w, height: h / 2)
-        case .bottomHalf: r = CGRect(x: x, y: y + h / 2, width: w, height: h / 2)
-        case .topLeft: r = CGRect(x: x, y: y, width: w / 2, height: h / 2)
-        case .topRight: r = CGRect(x: x + w / 2, y: y, width: w / 2, height: h / 2)
-        case .bottomLeft: r = CGRect(x: x, y: y + h / 2, width: w / 2, height: h / 2)
-        case .bottomRight: r = CGRect(x: x + w / 2, y: y + h / 2, width: w / 2, height: h / 2)
-        case .leftThird:
-            r = landscape ? CGRect(x: x, y: y, width: w / 3, height: h)
-                          : CGRect(x: x, y: y, width: w, height: h / 3)
-        case .centerThird:
-            r = landscape ? CGRect(x: x + w / 3, y: y, width: w / 3, height: h)
-                          : CGRect(x: x, y: y + h / 3, width: w, height: h / 3)
-        case .rightThird:
-            r = landscape ? CGRect(x: x + 2 * w / 3, y: y, width: w / 3, height: h)
-                          : CGRect(x: x, y: y + 2 * h / 3, width: w, height: h / 3)
-        case .leftTwoThirds:
-            r = landscape ? CGRect(x: x, y: y, width: 2 * w / 3, height: h)
-                          : CGRect(x: x, y: y, width: w, height: 2 * h / 3)
-        case .rightTwoThirds:
-            r = landscape ? CGRect(x: x + w / 3, y: y, width: 2 * w / 3, height: h)
-                          : CGRect(x: x, y: y + h / 3, width: w, height: 2 * h / 3)
-        case .maximize: r = v
+        case .leftHalf: return zone(cols: col(0, 1, of: 2), rows: allRows)
+        case .rightHalf: return zone(cols: col(1, 2, of: 2), rows: allRows)
+        case .topHalf: return zone(cols: allCols, rows: row(0, 1, of: 2))
+        case .bottomHalf: return zone(cols: allCols, rows: row(1, 2, of: 2))
+        case .topLeft: return zone(cols: col(0, 1, of: 2), rows: row(0, 1, of: 2))
+        case .topRight: return zone(cols: col(1, 2, of: 2), rows: row(0, 1, of: 2))
+        case .bottomLeft: return zone(cols: col(0, 1, of: 2), rows: row(1, 2, of: 2))
+        case .bottomRight: return zone(cols: col(1, 2, of: 2), rows: row(1, 2, of: 2))
+        case .leftThird: return third(0, 1)
+        case .centerThird: return third(1, 2)
+        case .rightThird: return third(2, 3)
+        case .leftTwoThirds: return third(0, 2)
+        case .rightTwoThirds: return third(1, 3)
+        case .maximize: return full
         case .center:
-            let cw = min(current.width, w), ch = min(current.height, h)
-            r = CGRect(x: x + (w - cw) / 2, y: y + (h - ch) / 2, width: cw, height: ch)
+            let cw = min(current.width, v.width), ch = min(current.height, v.height)
+            return rounded(CGRect(x: v.minX + (v.width - cw) / 2, y: v.minY + (v.height - ch) / 2, width: cw, height: ch))
         case .restore, .nextDisplay, .previousDisplay, .showDesktop:
             return nil
         }
-        return rounded(r)
     }
+
 }
 
 extension CGRect {
@@ -272,7 +282,7 @@ final class WindowManager {
         }
     }
 
-    private func noteResult(_ w: AXUIElement) {
+    fileprivate func noteResult(_ w: AXUIElement) {
         if let i = index(of: w), let actual = frame(of: w) { records[i].lastSet = actual }
     }
 
@@ -358,7 +368,18 @@ final class WindowManager {
         if flash { SnapOverlay.shared.flash(cocoaRect: Geometry.flip(target)) }
         remember(w, before: before)
         setFrame(w, target)
+        if action != .maximize { alignIfOversized(w, target: target, screen: screen) }
         noteResult(w)
+        // Some apps apply a resize late or only partly (e.g. while animating) – check once more.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            MainActor.assumeIsolated {
+                let wm = WindowManager.shared
+                guard let f = wm.frame(of: w), !f.approxEqual(target, tolerance: 2) else { return }
+                wm.setFrame(w, target)
+                if action != .maximize { wm.alignIfOversized(w, target: target, screen: screen) }
+                wm.noteResult(w)
+            }
+        }
         if action == .maximize { DiagLog.maximize(screen: screen, target: target, actual: frame(of: w)) }
 
         if offerAssist {
@@ -370,30 +391,59 @@ final class WindowManager {
     func toggleMaximize(_ w: AXUIElement) {
         guard let current = frame(of: w), let screen = Geometry.screen(forAX: current) else { return }
         let maxRect = Geometry.maximizeFrame(screen)
-        let target: CGRect
-        if current.approxEqual(maxRect, tolerance: 16) || (current.width >= maxRect.width - 16 && current.height >= maxRect.height - 16) {
-            // Currently maximized → make it smaller.
+        let usable = Geometry.usableFrame(screen)
+        // "Maximized" = (nearly) fills the screen – also when it was maximized by macOS or another app.
+        func isLarge(_ r: CGRect) -> Bool { r.width >= usable.width * 0.9 && r.height >= usable.height * 0.85 }
+
+        if current.approxEqual(maxRect, tolerance: 16) || isLarge(current) {
+            // Maximized → always make it clearly smaller.
             let mode = AppSettings.shared.restoreSize
-            if mode == .previous, let i = index(of: w), !records[i].original.approxEqual(maxRect, tolerance: 16) {
-                target = records[i].original
+            var target: CGRect?
+            if let i = index(of: w) {
+                let previous = records[i].original
+                if mode == .previous && !isLarge(previous) { target = previous }
                 records.remove(at: i)
-            } else {
-                let usable = Geometry.usableFrame(screen)
-                let size = CGSize(width: (usable.width * mode.fraction).rounded(), height: (usable.height * mode.fraction).rounded())
-                target = CGRect(x: (usable.midX - size.width / 2).rounded(), y: (usable.midY - size.height / 2).rounded(),
-                                width: size.width, height: size.height)
-                if let i = index(of: w) { records.remove(at: i) }
             }
-            SnapOverlay.shared.flash(cocoaRect: Geometry.flip(target))
-            setFrame(w, target)
+            let smaller = target ?? {
+                let size = CGSize(width: (usable.width * mode.fraction).rounded(),
+                                  height: (usable.height * mode.fraction).rounded())
+                return CGRect(x: (usable.midX - size.width / 2).rounded(), y: (usable.midY - size.height / 2).rounded(),
+                              width: size.width, height: size.height)
+            }()
+            setFrame(w, smaller)
         } else {
-            SnapOverlay.shared.flash(cocoaRect: Geometry.flip(maxRect))
             remember(w, before: current)
             setFrame(w, maxRect)
             noteResult(w)
             DiagLog.maximize(screen: screen, target: maxRect, actual: frame(of: w))
         }
     }
+
+    /// Some apps can't get as small as the target (minimum window size). Keep such a window on
+    /// screen and flush with the zone's outer edge instead of hanging over into the next zone.
+    fileprivate func alignIfOversized(_ w: AXUIElement, target: CGRect, screen: NSScreen) {
+        guard let actual = frame(of: w) else { return }
+        let usable = Geometry.usableFrame(screen)
+        var origin = actual.origin
+        if actual.width > target.width + 2 {
+            if abs(target.maxX - usable.maxX) < 2 { origin.x = usable.maxX - actual.width }
+            else if abs(target.minX - usable.minX) < 2 { origin.x = usable.minX }
+            else { origin.x = target.midX - actual.width / 2 }
+            origin.x = max(usable.minX, min(origin.x, usable.maxX - actual.width))
+        }
+        if actual.height > target.height + 2 {
+            if abs(target.maxY - usable.maxY) < 2 { origin.y = usable.maxY - actual.height }
+            else if abs(target.minY - usable.minY) < 2 { origin.y = usable.minY }
+            else { origin.y = target.midY - actual.height / 2 }
+            origin.y = max(usable.minY, min(origin.y, usable.maxY - actual.height))
+        }
+        guard abs(origin.x - actual.minX) > 1 || abs(origin.y - actual.minY) > 1 else { return }
+        var p = CGPoint(x: origin.x.rounded(), y: origin.y.rounded())
+        if let pv = AXValueCreate(.cgPoint, &p) {
+            AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, pv)
+        }
+    }
+
 
     private func displayTarget(current: CGRect, step: Int) -> CGRect? {
         let screens = NSScreen.screens.sorted { $0.frame.minX < $1.frame.minX }

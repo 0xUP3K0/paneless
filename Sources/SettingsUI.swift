@@ -35,14 +35,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             tabs.addTabViewItem(page(GeneralTab(), title: "General", symbol: "gearshape"))
             tabs.addTabViewItem(page(SnappingTab(), title: "Snapping", symbol: "rectangle.split.2x1"))
             tabs.addTabViewItem(page(AltTabTab(), title: "Alt-Tab", symbol: "rectangle.on.rectangle"))
-            tabs.addTabViewItem(page(AppearanceTab(), title: "Appearance", symbol: "paintbrush"))
+            tabs.addTabViewItem(page(ShortcutsTab(), title: "Shortcuts", symbol: "keyboard"))
 
             let w = NSWindow(contentViewController: tabs)
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.toolbarStyle = .preference
             w.title = appDisplayName
             w.isReleasedWhenClosed = false
-            w.contentMinSize = NSSize(width: 600, height: 520)
+            w.contentMinSize = NSSize(width: 460, height: 420)
             w.setContentSize(NSSize(width: 680, height: 680))
             if !w.setFrameUsingName("MainWindow") { w.center() }
             w.setFrameAutosaveName("MainWindow")
@@ -116,8 +116,12 @@ struct SnappingTab: View {
                     ForEach(AppSettings.RestoreSize.allCases) { Text($0.title).tag($0) }
                 }
                 .disabled(!settings.doubleClickMaximize)
-                Picker("Dragging to the top edge", selection: $settings.topEdge) {
-                    ForEach(AppSettings.TopEdgeAction.allCases) { Text($0.title).tag($0) }
+                Toggle(isOn: $settings.snapLayouts) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Snap Layouts")
+                        Text("Drag a window towards the top middle of the screen, then drop it on a zone (halves, thirds, quarters …).")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 .disabled(!settings.dragToSnap)
                 Toggle(isOn: $settings.snapAssist) {
@@ -134,37 +138,8 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-            } footer: {
-                FooterNote("Drag: left/right edge → half · corners → quarter · top edge → maximize or thirds (see above) · bottom edge → thirds. Keyboard: Top Half twice → maximize, Bottom Half on a maximized window → restore.")
             }
 
-            ForEach(SnapAction.groups) { group in
-                Section(group.title) {
-                    ForEach(group.actions) { action in
-                        LabeledContent {
-                            ShortcutRecorder(action: action)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(action.title)
-                                if settings.failedShortcuts.contains(action) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(.yellow)
-                                        .help("This shortcut is already taken by macOS or another app.")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section {
-                HStack {
-                    Text("Click a shortcut, then press the new key combination. Esc cancels, ⌫ clears.")
-                        .font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Reset to Defaults") { settings.resetShortcuts() }
-                }
-            }
         }
         .formStyle(.grouped)
         .onReceive(timer) { _ in macTilingActive = MacTiling.isActive }
@@ -253,14 +228,58 @@ struct ShortcutRecorder: View {
     }
 }
 
+// MARK: - Shortcuts
+
+@MainActor
+struct ShortcutsTab: View {
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Alt-Tab switcher", selection: $settings.altTabTrigger) {
+                    ForEach(AppSettings.AltTabTrigger.allCases) { Text($0.title).tag($0) }
+                }
+                .disabled(!settings.altTabEnabled)
+            }
+
+            ForEach(SnapAction.groups) { group in
+                Section(group.title) {
+                    ForEach(group.actions) { action in
+                        LabeledContent {
+                            ShortcutRecorder(action: action)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(action.title)
+                                if settings.failedShortcuts.contains(action) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(.yellow)
+                                        .help("This shortcut is already taken by macOS or another app.")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section {
+                HStack {
+                    Text("Click a shortcut, then press the new key combination. Esc cancels, ⌫ clears.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset to Defaults") { settings.resetShortcuts() }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
 // MARK: - Alt-Tab
 
 @MainActor
 struct AltTabTab: View {
     @ObservedObject private var settings = AppSettings.shared
-    @State private var screenAccess = CGPreflightScreenCaptureAccess()
-    @State private var axAccess = isTrusted(prompt: false)
-    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         Form {
@@ -271,38 +290,47 @@ struct AltTabTab: View {
                 }
                 .disabled(!settings.altTabEnabled)
             } footer: {
-                FooterNote("Hold the modifier and press Tab to cycle through all open windows. Add ⇧ to go backwards, use the arrow keys to move, release the modifier to switch, Esc to cancel. You can also click a preview.")
+                FooterNote("Hold the modifier and press Tab to cycle through all open windows. Add ⇧ to go backwards, use the arrow keys or the mouse to pick a window, release the modifier to switch, Esc to cancel.")
             }
 
-            Section("Switcher") {
-                Toggle("Include minimized windows", isOn: $settings.altTabIncludeMinimized)
-                Picker("Preview size", selection: $settings.thumbnailSize) {
-                    ForEach(AppSettings.ThumbnailSize.allCases) { Text($0.title).tag($0) }
+            Section {
+                Toggle(isOn: $settings.altTabAllSpaces) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Show windows from all desktops")
+                        Text("Includes windows on your other desktops (Spaces) and of hidden apps. Picking one switches to its desktop.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                .pickerStyle(.segmented)
+                Toggle("Include minimized windows", isOn: $settings.altTabIncludeMinimized)
+                LabeledContent("Preview size") {
+                    Slider(value: $settings.thumbnailWidth, in: AppSettings.thumbnailWidthRange, step: 10) {
+                        EmptyView()
+                    } minimumValueLabel: {
+                        Image(systemName: "rectangle").imageScale(.small)
+                    } maximumValueLabel: {
+                        Image(systemName: "rectangle").imageScale(.large)
+                    }
+                    .frame(width: 260)
+                }
+                LabeledContent("App icon size") {
+                    Slider(value: $settings.iconSize, in: AppSettings.iconSizeRange, step: 2) {
+                        EmptyView()
+                    } minimumValueLabel: {
+                        Image(systemName: "app").imageScale(.small)
+                    } maximumValueLabel: {
+                        Image(systemName: "app").imageScale(.large)
+                    }
+                    .frame(width: 260)
+                }
+            } header: {
+                Text("Switcher")
+            } footer: {
+                FooterNote("Tip: while the switcher is open, scroll or press + / − to resize the previews. Hover a preview to select it, click to switch.")
             }
             .disabled(!settings.altTabEnabled)
 
-            Section("Permissions") {
-                PermissionRow(title: "Accessibility",
-                              detail: "Needed to catch the shortcut and to switch windows.",
-                              granted: axAccess) {
-                    _ = isTrusted(prompt: true)
-                    openAccessibilitySettings()
-                }
-                PermissionRow(title: "Screen Recording",
-                              detail: "Needed so the switcher shows what each window currently displays. After granting, click Relaunch in the General tab.",
-                              granted: screenAccess) {
-                    _ = CGRequestScreenCaptureAccess()
-                    openScreenRecordingSettings()
-                }
-            }
         }
         .formStyle(.grouped)
-        .onReceive(timer) { _ in
-            screenAccess = CGPreflightScreenCaptureAccess()
-            axAccess = isTrusted(prompt: false)
-        }
     }
 }
 
@@ -333,32 +361,6 @@ struct PermissionRow: View {
 }
 
 // MARK: - Appearance
-
-@MainActor
-struct AppearanceTab: View {
-    @ObservedObject private var settings = AppSettings.shared
-
-    var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 14) {
-                    ForEach(AppSettings.Appearance.allCases) { option in
-                        AppearanceCard(option: option, selected: settings.appearance == option) {
-                            settings.appearance = option
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-            } header: {
-                Text("Appearance")
-            } footer: {
-                FooterNote("Applies to the settings window, the Alt-Tab switcher and the snap preview.")
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
 
 @MainActor
 struct AppearanceCard: View {
@@ -419,12 +421,28 @@ struct GeneralTab: View {
                         Text(appDisplayName).font(.title2.weight(.semibold))
                         Text(appTagline)
                             .font(.callout).foregroundStyle(.secondary)
-                        Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") · Alpha")
+                        Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
                 }
                 .padding(.vertical, 4)
+            }
+
+            Section {
+                HStack(spacing: 14) {
+                    ForEach(AppSettings.Appearance.allCases) { option in
+                        AppearanceCard(option: option, selected: settings.appearance == option) {
+                            settings.appearance = option
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            } header: {
+                Text("Appearance")
+            } footer: {
+                FooterNote("Applies to the settings window, the Alt-Tab switcher and the snap preview.")
             }
 
             Section {

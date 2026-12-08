@@ -14,6 +14,7 @@ final class SnapAssistModel: ObservableObject {
     @Published var selected: Int = 0
     @Published var tileWidth: CGFloat = 220
     @Published var columns: Int = 1
+    @Published var title: String = "Choose a window for this area"
     var onPick: ((Int) -> Void)?
     var onDismiss: (() -> Void)?
 
@@ -30,7 +31,7 @@ struct SnapAssistView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Choose a window for this side").font(.headline)
+                Text(model.title).font(.headline)
                 Spacer()
                 Text("Click or ↩ to snap · Esc to dismiss").font(.caption).foregroundStyle(.secondary)
             }
@@ -77,9 +78,14 @@ final class SnapAssist {
     private var hosting: FirstMouseHostingView<SnapAssistView>?
     private var monitors: [Any] = []
     private var pending: DispatchWorkItem?
-    private var complement: SnapAction?
     private var screen: NSScreen?
     private var session = 0
+    /// Areas still to fill – the first one is offered right now.
+    private var remaining: [SnapAction] = []
+    private var totalZones = 0
+    /// Windows already placed in this round (not offered again).
+    private var placed: Set<CGWindowID> = []
+    private var pendingVisible: [WindowInfo] = []
 
     private init() {
         model.onPick = { idx in SnapAssist.shared.pick(idx, viaMouse: true) }
@@ -98,46 +104,79 @@ final class SnapAssist {
         }
     }
 
-    /// Called after a window has been snapped.
+    /// After a keyboard or screen-edge snap: offer a window for the rest of the screen.
     func offer(after action: SnapAction, window: AXUIElement, screen: NSScreen) {
-        dismiss()
-        guard AppSettings.shared.snapAssist, let comp = SnapAssist.complement(of: action) else { return }
-
-        let snappedID = WindowEnumerator.windowID(of: window)
-        let candidates = WindowEnumerator.onScreenWindows().filter { $0.id != snappedID && $0.pid != getpid() }
-        guard !candidates.isEmpty,
-              let area = Geometry.rect(for: comp, in: Geometry.usableFrame(screen), current: .zero) else { return }
-
-        session += 1
-        let current = session
-        let work = DispatchWorkItem {
-            MainActor.assumeIsolated {
-                let s = SnapAssist.shared
-                guard s.session == current else { return }
-                s.present(candidates: candidates, area: area, complement: comp, screen: screen)
-            }
-        }
-        pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        guard let comp = SnapAssist.complement(of: action) else { dismiss(); return }
+        offer(zones: [comp], placedWindow: WindowEnumerator.windowID(of: window), screen: screen)
     }
 
-    private func present(candidates: [WindowInfo], area: CGRect, complement comp: SnapAction, screen scr: NSScreen) {
-        complement = comp
-        screen = scr
+    /// After a Snap Layouts drop (or any snap): fill the given areas one after another.
+    func offer(zones: [SnapAction], placedWindow: CGWindowID?, screen: NSScreen) {
+        dismiss()
+        guard AppSettings.shared.snapAssist, !zones.isEmpty else { return }
+        remaining = zones
+        totalZones = zones.count
+        placed = placedWindow.map { [$0] } ?? []
+        self.screen = screen
+        showNext(delay: 0.15)
+    }
+
+    private func showNext(delay: TimeInterval) {
+        guard let zone = remaining.first, let scr = screen,
+              let area = Geometry.rect(for: zone, in: Geometry.usableFrame(scr), current: .zero) else {
+            dismiss()
+            return
+        }
+        session += 1
+        let current = session
+        let exclude = placed
+        // All open windows on this desktop (ours included) …
+        let visible = WindowEnumerator.onScreenWindows().filter { !exclude.contains($0.id) }
+        pendingVisible = visible
+        // … plus minimized ones (looked up in the background, accessibility can be slow).
+        let apps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }
+            .map { ($0.processIdentifier, $0.localizedName ?? "") }
+        let known = Set(visible.map(\.id)).union(exclude)
+        let start = DispatchTime.now() + delay
+        DispatchQueue.global(qos: .userInteractive).async {
+            let minimized = WindowEnumerator.minimizedWindows(apps: apps, excluding: known)
+            DispatchQueue.main.asyncAfter(deadline: start) {
+                MainActor.assumeIsolated {
+                    let s = SnapAssist.shared
+                    guard s.session == current else { return }
+                    let withIcons = minimized.map { info in
+                        WindowInfo(id: info.id, pid: info.pid, appName: info.appName, title: info.title,
+                                   frame: info.frame, icon: NSRunningApplication(processIdentifier: info.pid)?.icon,
+                                   isMinimized: true, axWindow: info.axWindow)
+                    }
+                    let candidates = s.pendingVisible + withIcons
+                    guard !candidates.isEmpty else { s.dismiss(); return }
+                    s.present(candidates: candidates, area: area)
+                }
+            }
+        }
+    }
+
+    private func present(candidates: [WindowInfo], area: CGRect) {
         let frame = Geometry.flip(area).insetBy(dx: 8, dy: 8)
+        let step = totalZones - remaining.count + 1
+        model.title = totalZones > 1 ? "Choose a window for this area (\(step) of \(totalZones))"
+                                     : "Choose a window for this area"
 
         // Layout: as many ~240pt tiles per row as fit.
         let inner = frame.width - 32
         let cols = max(1, min(candidates.count, Int((inner + 12) / (240 + 16 + 12))))
         let tile = min(280, (inner - CGFloat(cols - 1) * 12) / CGFloat(cols) - 16)
         model.columns = cols
-        model.tileWidth = max(120, tile.rounded(.down))
+        model.tileWidth = max(110, tile.rounded(.down))
         model.items = candidates
         model.selected = 0
         model.thumbnails = ThumbnailProvider.shared.cached(for: candidates.map(\.id))
 
         let current = session
-        ThumbnailProvider.shared.capture(ids: candidates.map(\.id), tileWidth: model.tileWidth, update: { id, image in
+        ThumbnailProvider.shared.capture(ids: candidates.filter { !$0.isMinimized }.map(\.id),
+                                         tileWidth: model.tileWidth, update: { id, image in
             let s = SnapAssist.shared
             guard s.session == current else { return }
             s.model.thumbnails[id] = image
@@ -207,22 +246,60 @@ final class SnapAssist {
     }
 
     private func pick(_ idx: Int, viaMouse: Bool) {
-        guard model.items.indices.contains(idx), let comp = complement else { dismiss(); return }
+        guard model.items.indices.contains(idx), let zone = remaining.first, let scr = screen else {
+            dismiss()
+            return
+        }
         let info = model.items[idx]
-        let scr = screen
-        dismiss()
+        hidePanel()
+        placed.insert(info.id)
+        remaining.removeFirst()
+        place(info, in: zone, screen: scr, flash: viaMouse)
+        if remaining.isEmpty {
+            dismiss()
+        } else {
+            showNext(delay: info.isMinimized ? 0.5 : 0.25)
+        }
+    }
+
+    /// Snaps the chosen window into the area and brings it to the front.
+    private func place(_ info: WindowInfo, in zone: SnapAction, screen scr: NSScreen, flash: Bool) {
+        if info.pid == getpid() {
+            guard let w = NSApp.windows.first(where: { $0.windowNumber == Int(info.id) }) else { return }
+            if w.isMiniaturized { w.deminiaturize(nil) }
+            WindowManager.shared.snapOwnWindow(w, action: zone, screen: scr, before: Geometry.flip(w.frame))
+            NSApp.activate()
+            w.makeKeyAndOrderFront(nil)
+            return
+        }
         guard let ax = WindowFocuser.axWindow(for: info) else { NSSound.beep(); return }
-        WindowManager.shared.perform(comp, on: ax, screen: scr, offerAssist: false, flash: viaMouse)
         var focused = info
         focused.axWindow = ax
-        WindowFocuser.focus(focused)
+        if info.isMinimized {
+            AXUIElementSetAttributeValue(ax, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                MainActor.assumeIsolated {
+                    WindowManager.shared.perform(zone, on: ax, screen: scr, offerAssist: false, flash: flash)
+                    WindowFocuser.focus(focused)
+                }
+            }
+        } else {
+            WindowManager.shared.perform(zone, on: ax, screen: scr, offerAssist: false, flash: flash)
+            WindowFocuser.focus(focused)
+        }
+    }
+
+    private func hidePanel() {
+        pending?.cancel()
+        pending = nil
+        removeMonitors()
+        panel?.orderOut(nil)
     }
 
     func dismiss() {
-        pending?.cancel()
-        pending = nil
+        hidePanel()
         session += 1
-        removeMonitors()
-        panel?.orderOut(nil)
+        remaining = []
+        placed = []
     }
 }

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.0 (2026-12-08)
+
+Based on the first round of tester feedback.
+
+- **Snap Layouts:** drag a window towards the top middle of the screen and drop it on a layout zone (halves, ⅔ + ⅓, thirds, half + quarters, quarters) – like Windows 11
+- **Snap Assist** now walks through all remaining zones of a layout and offers every open window, including minimized ones and the Paneless window
+- **Alt-Tab** shows windows from all desktops (Spaces) and of hidden apps, with previews; picking one switches to its desktop
+- **Double-click a title bar** on a maximized window now always makes it smaller (default 70 % of the screen)
+- Snap zones share exact grid lines, so neighbouring windows have the same size and meet without gaps
+- New **Shortcuts** tab in the settings with all keyboard mappings; appearance moved into General
+- Dragging a window to the top edge always maximizes it (the thirds option was removed; thirds are on the bottom edge and in Snap Layouts)
+- Double-click maximize/restore resizes directly, without the blue preview
+- Windows that can't get as small as a zone (minimum size) stay flush with the zone's edge instead of overlapping the neighbour
+- **Alt-Tab:** adjustable preview size and app icon size (Settings → Alt-Tab), or scroll / press + / − while the switcher is open
+- **Alt-Tab:** hover a preview to select it, click to switch
+- **Installer:** releases now ship as a disk image with the familiar "drag into Applications" window; when started from the disk image or Downloads, Paneless offers to move itself into Applications
+- **Fix:** previews of windows on another display or desktop were shown tiny in Alt-Tab and Snap Assist
+- **Fix:** selecting a window with the mouse in Alt-Tab only worked the first time
+- **Fix:** switching to the Paneless window with Alt-Tab from some apps (e.g. Electron apps) selected it but did not bring it to the front
+
 ## 0.1.0 – Alpha (2026-12-05)
 
 First alpha for testers.

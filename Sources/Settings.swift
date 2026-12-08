@@ -49,23 +49,12 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    enum TopEdgeAction: String, CaseIterable, Identifiable {
-        case maximize, thirds
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .maximize: return "Maximize"
-            case .thirds: return "Thirds (left · center · right)"
-            }
-        }
-    }
-
     enum RestoreSize: String, CaseIterable, Identifiable {
         case previous, p50, p60, p70, p80
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .previous: return "Previous size"
+            case .previous: return "Previous size (if it was smaller)"
             case .p50: return "50 % of the screen"
             case .p60: return "60 % of the screen"
             case .p70: return "70 % of the screen"
@@ -83,18 +72,9 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    enum ThumbnailSize: String, CaseIterable, Identifiable {
-        case small, medium, large
-        var id: String { rawValue }
-        var title: String { rawValue.capitalized }
-        var width: CGFloat {
-            switch self {
-            case .small: return 160
-            case .medium: return 220
-            case .large: return 300
-            }
-        }
-    }
+    /// Alt-Tab preview width (points) and app icon size – adjustable in Settings and live in the switcher.
+    static let thumbnailWidthRange: ClosedRange<Double> = 140...440
+    static let iconSizeRange: ClosedRange<Double> = 16...64
 
     private enum Keys {
         static let appearance = "appearance"
@@ -102,13 +82,16 @@ final class AppSettings: ObservableObject {
         static let altTabEnabled = "altTabEnabled"
         static let altTabTrigger = "altTabTrigger"
         static let altTabMinimized = "altTabIncludeMinimized"
-        static let thumbnailSize = "altTabThumbnailSize"
+        static let altTabAllSpaces = "altTabAllDesktops"
+        static let oldThumbnailSize = "altTabThumbnailSize"
+        static let thumbnailWidth = "altTabThumbnailWidth"
+        static let iconSize = "altTabIconSize"
         static let shortcuts = "shortcuts"
         static let showMenuBarIcon = "showMenuBarIcon"
         static let hideDockIcon = "hideDockIconWhenClosed"
         static let snapAssist = "snapAssistEnabled"
         static let cycleWidths = "cycleWidthsEnabled"
-        static let topEdge = "dragTopEdgeAction"
+        static let snapLayouts = "snapLayoutsEnabled"
         static let maximizeCoversDock = "maximizeCoversDock"
         static let doubleClickMaximize = "doubleClickTitleBarMaximize"
         static let restoreSize = "unmaximizeSize"
@@ -130,11 +113,17 @@ final class AppSettings: ObservableObject {
     @Published var altTabTrigger: AltTabTrigger {
         didSet { defaults.set(altTabTrigger.rawValue, forKey: Keys.altTabTrigger); onChange?() }
     }
+    @Published var altTabAllSpaces: Bool {
+        didSet { defaults.set(altTabAllSpaces, forKey: Keys.altTabAllSpaces) }
+    }
     @Published var altTabIncludeMinimized: Bool {
         didSet { defaults.set(altTabIncludeMinimized, forKey: Keys.altTabMinimized); onChange?() }
     }
-    @Published var thumbnailSize: ThumbnailSize {
-        didSet { defaults.set(thumbnailSize.rawValue, forKey: Keys.thumbnailSize); onChange?() }
+    @Published var thumbnailWidth: Double {
+        didSet { defaults.set(thumbnailWidth, forKey: Keys.thumbnailWidth) } // no re-apply needed
+    }
+    @Published var iconSize: Double {
+        didSet { defaults.set(iconSize, forKey: Keys.iconSize) }
     }
     @Published var snapAssist: Bool {
         didSet { defaults.set(snapAssist, forKey: Keys.snapAssist); onChange?() }
@@ -148,8 +137,8 @@ final class AppSettings: ObservableObject {
     @Published var restoreSize: RestoreSize {
         didSet { defaults.set(restoreSize.rawValue, forKey: Keys.restoreSize); onChange?() }
     }
-    @Published var topEdge: TopEdgeAction {
-        didSet { defaults.set(topEdge.rawValue, forKey: Keys.topEdge); onChange?() }
+    @Published var snapLayouts: Bool {
+        didSet { defaults.set(snapLayouts, forKey: Keys.snapLayouts) }
     }
     @Published var cycleWidths: Bool {
         didSet { defaults.set(cycleWidths, forKey: Keys.cycleWidths); onChange?() }
@@ -178,15 +167,19 @@ final class AppSettings: ObservableObject {
         altTabEnabled = d.object(forKey: Keys.altTabEnabled) as? Bool ?? true
         altTabTrigger = AltTabTrigger(rawValue: d.string(forKey: Keys.altTabTrigger) ?? "") ?? .option
         altTabIncludeMinimized = d.object(forKey: Keys.altTabMinimized) as? Bool ?? true
+        altTabAllSpaces = d.object(forKey: Keys.altTabAllSpaces) as? Bool ?? true
         showMenuBarIcon = d.object(forKey: Keys.showMenuBarIcon) as? Bool ?? true
         hideDockIconWhenClosed = d.object(forKey: Keys.hideDockIcon) as? Bool ?? true
         snapAssist = d.object(forKey: Keys.snapAssist) as? Bool ?? true
         cycleWidths = d.object(forKey: Keys.cycleWidths) as? Bool ?? true
         maximizeCoversDock = d.object(forKey: Keys.maximizeCoversDock) as? Bool ?? true
         doubleClickMaximize = d.object(forKey: Keys.doubleClickMaximize) as? Bool ?? true
-        restoreSize = RestoreSize(rawValue: d.string(forKey: Keys.restoreSize) ?? "") ?? .previous
-        topEdge = TopEdgeAction(rawValue: d.string(forKey: Keys.topEdge) ?? "") ?? .maximize
-        thumbnailSize = ThumbnailSize(rawValue: d.string(forKey: Keys.thumbnailSize) ?? "") ?? .medium
+        restoreSize = RestoreSize(rawValue: d.string(forKey: Keys.restoreSize) ?? "") ?? .p70
+        snapLayouts = d.object(forKey: Keys.snapLayouts) as? Bool ?? true
+        let legacyWidth: Double = ["small": 160, "medium": 220, "large": 300][d.string(forKey: Keys.oldThumbnailSize) ?? ""] ?? 240
+        thumbnailWidth = (d.object(forKey: Keys.thumbnailWidth) as? Double ?? legacyWidth)
+            .clamped(to: AppSettings.thumbnailWidthRange)
+        iconSize = (d.object(forKey: Keys.iconSize) as? Double ?? 28).clamped(to: AppSettings.iconSizeRange)
 
         var loaded: [SnapAction: Shortcut] = [:]
         let stored = d.dictionary(forKey: Keys.shortcuts) as? [String: [Int]] ?? [:]
@@ -263,4 +256,8 @@ enum LoginItem {
             return error.localizedDescription
         }
     }
+}
+
+extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
 }

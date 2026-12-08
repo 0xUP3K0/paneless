@@ -1,18 +1,65 @@
 #!/bin/bash
-# Paneless – creates a universal (Apple Silicon + Intel) release zip in ./dist for GitHub Releases.
+# Paneless – builds a universal (Apple Silicon + Intel) release and packages it as a
+# drag-to-Applications disk image (dist/Paneless-<version>.dmg) for GitHub Releases.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+VOL="Paneless"
 RELEASE=1 ./build.command
 
-mkdir -p dist
-ZIP="dist/Paneless-$VERSION.zip"
-rm -f "$ZIP"
-ditto -c -k --sequesterRsrc --keepParent "build/Paneless.app" "$ZIP"
-shasum -a 256 "$ZIP" | tee "$ZIP.sha256"
+echo "==> Packaging disk image …"
+STAGE="build/dmg"
+RW="build/Paneless-rw.dmg"
+DMG="dist/Paneless-$VERSION.dmg"
+rm -rf "$STAGE" "$RW"
+mkdir -p "$STAGE/.background" dist
+cp -R "build/Paneless.app" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+tiffutil -cathidpicheck Assets/dmg-background.png Assets/dmg-background@2x.png \
+  -out "$STAGE/.background/background.tiff" >/dev/null
+
+hdiutil detach "/Volumes/$VOL" -quiet 2>/dev/null || true
+hdiutil create -volname "$VOL" -srcfolder "$STAGE" -fs HFS+ -format UDRW -ov "$RW" >/dev/null
+DEVICE="$(hdiutil attach -readwrite -noverify -noautoopen "$RW" | grep -E '^/dev/' | head -1 | awk '{print $1}')"
+sleep 1
+
+# Window layout: background, icon positions, no toolbar. Needs "Terminal → control Finder" once.
+if ! osascript <<EOF
+tell application "Finder"
+  tell disk "$VOL"
+    open
+    set current view of container window to icon view
+    set toolbar visible of container window to false
+    set statusbar visible of container window to false
+    set the bounds of container window to {200, 120, 860, 520}
+    set opts to the icon view options of container window
+    set arrangement of opts to not arranged
+    set icon size of opts to 112
+    set text size of opts to 13
+    set background picture of opts to file ".background:background.tiff"
+    set position of item "Paneless.app" of container window to {170, 208}
+    set position of item "Applications" of container window to {490, 208}
+    close
+    open
+    update without registering applications
+    delay 1
+    close
+  end tell
+end tell
+EOF
+then
+  echo "WARNING: couldn't style the disk image window (allow Terminal to control Finder in"
+  echo "         System Settings → Privacy & Security → Automation). The DMG still works."
+fi
+
+sync
+hdiutil detach "$DEVICE" -quiet || hdiutil detach "$DEVICE" -force -quiet
+rm -f "$DMG"
+hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
+rm -f "$RW"
+shasum -a 256 "$DMG" | tee "$DMG.sha256"
 
 echo
-echo "RELEASE OK → $ZIP"
-echo "Upload it on GitHub: Releases → Draft a new release → tag v$VERSION → attach the zip."
+echo "RELEASE OK → $DMG"
 open dist

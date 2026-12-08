@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings.applyAppearance()
         buildMainMenu()
+        // Started from the disk image / Downloads? Offer to move into Applications first.
+        if AppMover.offerToMoveIfNeeded() { return }
         statusMenu.delegate = self
 
         HotKeyCenter.shared.installHandler()
