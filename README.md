@@ -4,7 +4,7 @@
 
 <h1 align="center">Paneless</h1>
 
-<p align="center"><b>Windows-like Window Snapping &amp; Alt-Tab Features for Mac</b></p>
+<p align="center"><b>Windows-style window management for macOS</b></p>
 
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-blue">
@@ -20,10 +20,12 @@ Paneless brings the window-management habits you know from Windows to macOS: sna
 ## Features
 
 - **Drag to snap:** drag a window to an edge or corner for halves, quarters, thirds or maximize, with a blue preview of where it lands.
+- **Green-button menu:** hover a window's green button to move, resize or arrange it – macOS' own options plus thirds, quarters and Snap Layouts.
 - **Snap Layouts:** drag a window to the top middle of the screen and drop it on a layout, like on Windows 11.
 - **Snap Assist:** after snapping, pick your other windows to fill the rest of the screen.
 - **Keyboard shortcuts** for every position, all customizable.
-- **Alt-Tab with live previews** of every window, across all desktops, with keyboard or mouse.
+- **Alt-Tab with live previews** of every window, sorted by last use across all desktops, with keyboard or mouse.
+- **Dock click to minimize:** click the active app's Dock icon to minimize it, click again to restore.
 - **Show Desktop** (like Win + D) minimizes everything and brings it back with one shortcut.
 - **Double-click a title bar** to maximize or make the window smaller again.
 - Light/dark mode, launch at login, runs quietly in the background.
@@ -93,6 +95,7 @@ All of them can be changed in **Settings → Shortcuts**.
    ```bash
    tccutil reset All io.github.up3k0.paneless
    defaults delete io.github.up3k0.paneless
+   defaults delete -g NSZoomButtonShowMenu   # only if Paneless hid macOS' green-button menu
    ```
 
 ## License

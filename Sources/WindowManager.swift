@@ -35,8 +35,8 @@ enum Geometry {
     }
 
     /// Maximize: the whole screen below the menu bar (covering the Dock unless turned off).
+    /// Maximize fills the whole screen, Dock area included – only the menu bar stays visible.
     static func maximizeFrame(_ screen: NSScreen) -> CGRect {
-        guard AppSettings.shared.maximizeCoversDock else { return usableFrame(screen) }
         let full = screen.frame
         let top = min(screen.visibleFrame.maxY, full.maxY) // menu bar of this screen stays visible
         return rounded(flip(CGRect(x: full.minX, y: full.minY, width: full.width, height: top - full.minY)))
@@ -510,6 +510,19 @@ final class WindowManager {
 
 @MainActor
 enum DiagLog {
+    /// One line in ~/Library/Logs/Paneless.log (for bug reports).
+    static func line(_ text: String) {
+        let line = "\(Date()) \(text)\n"
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Paneless.log")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            try? handle.close()
+        } else {
+            try? Data(line.utf8).write(to: url)
+        }
+    }
+
     static func maximize(screen: NSScreen, target: CGRect, actual: CGRect?) {
         let line = "\(Date()) maximize screen=\(screen.localizedName) frame=\(screen.frame) visible=\(screen.visibleFrame) target=\(target) actual=\(actual.map { "\($0)" } ?? "nil")\n"
         let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Paneless.log")
@@ -520,6 +533,26 @@ enum DiagLog {
         } else {
             try? Data(line.utf8).write(to: url)
         }
+    }
+}
+
+// MARK: - macOS' green-button menu – overlaps the Snap Layouts flyout
+
+/// macOS' own menu that appears when hovering a window's green button (Move & Resize, Fill & Arrange).
+/// Hidden setting, same as `defaults write -g NSZoomButtonShowMenu -bool no`. Apps read it when they
+/// launch, so it applies to apps opened afterwards (everywhere after logging out and back in).
+enum AppleZoomMenu {
+    private static let key = "NSZoomButtonShowMenu" as CFString
+
+    static var isShown: Bool {
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        return (CFPreferencesCopyAppValue(key, kCFPreferencesAnyApplication) as? Bool) ?? true
+    }
+
+    static func setShown(_ shown: Bool) {
+        // Showing it = removing the override, so macOS' default applies again.
+        CFPreferencesSetAppValue(key, shown ? nil : kCFBooleanFalse, kCFPreferencesAnyApplication)
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
     }
 }
 

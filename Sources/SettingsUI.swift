@@ -39,6 +39,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
             let w = NSWindow(contentViewController: tabs)
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            w.titlebarSeparatorStyle = .none   // no line/shadow under the tabs (also in full screen)
             w.toolbarStyle = .preference
             w.title = appDisplayName
             w.isReleasedWhenClosed = false
@@ -51,6 +52,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         // Show the Dock icon while the window is open.
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
@@ -61,6 +63,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Closing the window: keep running in the background, hide the Dock icon (if enabled).
+    /// Full screen: keep the title and the tabs visible instead of hiding them with the menu bar.
+    func window(_ window: NSWindow,
+                willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
+    ) -> NSApplication.PresentationOptions {
+        [.fullScreen, .autoHideMenuBar, .autoHideDock]
+    }
+
     func windowWillClose(_ notification: Notification) {
         DispatchQueue.main.async {
             MainActor.assumeIsolated { DockIcon.update() }
@@ -74,6 +83,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 struct SnappingTab: View {
     @ObservedObject private var settings = AppSettings.shared
     @State private var macTilingActive = MacTiling.isActive
+    @State private var appleZoomMenuShown = AppleZoomMenu.isShown
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -98,13 +108,6 @@ struct SnappingTab: View {
             }
             Section {
                 Toggle("Snap windows by dragging them to screen edges and corners", isOn: $settings.dragToSnap)
-                Toggle(isOn: $settings.maximizeCoversDock) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Maximize fills the entire screen")
-                        Text("Covers the Dock area too – only the menu bar stays visible. Off: stops above the Dock.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
                 Toggle(isOn: $settings.doubleClickMaximize) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Double-click a title bar to maximize / restore")
@@ -124,6 +127,25 @@ struct SnappingTab: View {
                     }
                 }
                 .disabled(!settings.dragToSnap)
+                Toggle(isOn: $settings.zoomButtonLayouts) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Window menu on the green button")
+                        Text("Hover the green button of any window to move, resize or arrange it – macOS' options plus thirds, quarters and Snap Layouts.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: Binding(get: { !appleZoomMenuShown },
+                                     set: { hide in
+                                         AppleZoomMenu.setShown(!hide)
+                                         appleZoomMenuShown = AppleZoomMenu.isShown
+                                     })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hide macOS' own green-button menu")
+                        Text("Applies to apps opened afterwards. Log out and back in to apply it everywhere.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!settings.zoomButtonLayouts)
                 Toggle(isOn: $settings.snapAssist) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Snap Assist")
@@ -138,11 +160,21 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                Toggle(isOn: $settings.dockClickMinimizes) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Click the Dock icon again to minimize")
+                        Text("Clicking the Dock icon of the app you're using minimizes its windows; click again to bring them all back.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
 
         }
         .formStyle(.grouped)
-        .onReceive(timer) { _ in macTilingActive = MacTiling.isActive }
+        .onReceive(timer) { _ in
+            macTilingActive = MacTiling.isActive
+            appleZoomMenuShown = AppleZoomMenu.isShown
+        }
     }
 }
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 (2026-12-08)
+
+- **Window menu on the green button:** hover the green button of any window for a menu like macOS' own (Move & Resize, Fill & Arrange, Full Screen), extended with quarters, thirds, center, Snap Layouts with Snap Assist and Move to Next Display (Settings → Snapping)
+- Option to hide macOS' own green-button menu so the two don't overlap (asked once; Settings → Snapping)
+- **Dock click to minimize:** click the Dock icon of the app you're using to minimize its windows, click again to bring them all back, like the Windows taskbar (Settings → Snapping)
+- **Alt-Tab** lists windows by last use, across all desktops: the window you used before is always next, like on Windows
+- Settings window keeps its title and tabs visible in full screen
+- Removed the "Maximize fills the entire screen" switch: maximize always fills the screen (only the menu bar stays visible)
+
 ## 0.2.0 (2026-12-08)
 
 Based on the first round of tester feedback.

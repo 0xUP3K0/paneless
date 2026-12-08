@@ -40,11 +40,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyAll()
 
         // macOS' own edge tiling fights with drag-to-snap – offer to turn it off (once).
+        // macOS' green-button menu overlaps the Snap Layouts flyout – offer to hide it (once).
+        // Both questions run one after the other.
         let askedKey = "askedToDisableMacTiling"
-        if settings.dragToSnap && MacTiling.isActive && !UserDefaults.standard.bool(forKey: askedKey) {
-            UserDefaults.standard.set(true, forKey: askedKey)
+        let askedZoomKey = "askedToHideAppleZoomMenu"
+        let askTiling = settings.dragToSnap && MacTiling.isActive && !UserDefaults.standard.bool(forKey: askedKey)
+        let askZoom = settings.zoomButtonLayouts && AppleZoomMenu.isShown && !UserDefaults.standard.bool(forKey: askedZoomKey)
+        if askTiling || askZoom {
+            if askTiling { UserDefaults.standard.set(true, forKey: askedKey) }
+            if askZoom { UserDefaults.standard.set(true, forKey: askedZoomKey) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                MainActor.assumeIsolated { AppDelegate.askToDisableMacTiling() }
+                MainActor.assumeIsolated {
+                    if askTiling { AppDelegate.askToDisableMacTiling() }
+                    if askZoom { AppDelegate.askToHideAppleZoomMenu() }
+                }
             }
         }
 
@@ -72,8 +81,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    static func askToHideAppleZoomMenu() {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Hide macOS' own green-button menu?"
+        alert.informativeText = "When you hover a window's green button, macOS shows its own Move & Resize menu, which overlaps \(appDisplayName)'s Snap Layouts.\n\nHide it? Clicking the green button still works as before. Applies to apps opened from now on – log out and back in to apply it everywhere. You can bring it back in Settings → Snapping."
+        alert.addButton(withTitle: "Hide macOS Menu")
+        alert.addButton(withTitle: "Keep Both")
+        if alert.runModal() == .alertFirstButtonReturn {
+            AppleZoomMenu.setShown(false)
+        }
+    }
+
     /// Clicking the Dock icon (or opening the app again) brings the window back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // Dock icon clicked while Paneless is in use: minimize, like for every other app.
+        if DockMinimizer.shared.consumeOwnDockClick(),
+           let w = NSApp.windows.first(where: { $0.isVisible && !$0.isMiniaturized && $0.styleMask.contains(.titled) }) {
+            w.miniaturize(nil)
+            return false
+        }
         SettingsWindowController.shared.show()
         return true
     }
@@ -103,7 +130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if settings.dragToSnap { dragSnapper.start() } else { dragSnapper.stop() }
         AltTabController.shared.setEnabled(settings.altTabEnabled)
+        if settings.altTabEnabled { FocusHistory.shared.start() } else { FocusHistory.shared.stop() }
         TitleBarDoubleClick.shared.setEnabled(settings.doubleClickMaximize)
+        ZoomButtonFlyout.shared.setEnabled(settings.zoomButtonLayouts)
+        DockMinimizer.shared.setEnabled(settings.dockClickMinimizes)
         updateStatusItem()
         DockIcon.update()
     }

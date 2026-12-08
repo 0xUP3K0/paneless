@@ -534,7 +534,7 @@ final class AltTabController {
     private var runLoopSource: CFRunLoopSource?
     private let model = SwitcherModel()
     private let panel = SwitcherPanel()
-    private var active = false
+    private(set) var active = false
     private var session = 0
     private var showWork: DispatchWorkItem?
     /// Tile frames reported by the switcher view (see TileFrameKey).
@@ -710,7 +710,15 @@ final class AltTabController {
 
     private func open(backwards: Bool) {
         let settings = AppSettings.shared
-        let windows = settings.altTabAllSpaces ? WindowEnumerator.allDesktopWindows() : WindowEnumerator.onScreenWindows()
+        var windows = settings.altTabAllSpaces ? WindowEnumerator.allDesktopWindows() : WindowEnumerator.onScreenWindows()
+        // Like Windows: most recently used first, across all desktops. The frontmost window of the
+        // active app counts as current even if the history hasn't caught up yet.
+        let history = FocusHistory.shared
+        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           let current = windows.first(where: { $0.pid == front && !$0.isElsewhere && !$0.isMinimized }) {
+            history.touch(current.id)
+        }
+        windows = history.sorted(windows)
         session += 1
         let current = session
         active = true
@@ -852,7 +860,10 @@ final class AltTabController {
         showWork?.cancel()
         stopLiveRefresh()
         panel.hide()
-        if let item = model.selectedItem { WindowFocuser.focus(item) }
+        if let item = model.selectedItem {
+            FocusHistory.shared.touch(item.id)
+            WindowFocuser.focus(item)
+        }
     }
 
     private func cancel() {

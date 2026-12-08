@@ -5,7 +5,7 @@ import Cocoa
 import ServiceManagement
 
 let appDisplayName = "Paneless"
-let appTagline = "Windows-like Window Snapping & Alt-Tab Features for Mac"
+let appTagline = "Windows-style window management for macOS"
 
 @MainActor
 final class AppSettings: ObservableObject {
@@ -92,7 +92,8 @@ final class AppSettings: ObservableObject {
         static let snapAssist = "snapAssistEnabled"
         static let cycleWidths = "cycleWidthsEnabled"
         static let snapLayouts = "snapLayoutsEnabled"
-        static let maximizeCoversDock = "maximizeCoversDock"
+        static let zoomButtonLayouts = "zoomButtonSnapLayouts"
+        static let dockClickMinimizes = "dockClickMinimizes"
         static let doubleClickMaximize = "doubleClickTitleBarMaximize"
         static let restoreSize = "unmaximizeSize"
     }
@@ -128,9 +129,6 @@ final class AppSettings: ObservableObject {
     @Published var snapAssist: Bool {
         didSet { defaults.set(snapAssist, forKey: Keys.snapAssist); onChange?() }
     }
-    @Published var maximizeCoversDock: Bool {
-        didSet { defaults.set(maximizeCoversDock, forKey: Keys.maximizeCoversDock); onChange?() }
-    }
     @Published var doubleClickMaximize: Bool {
         didSet { defaults.set(doubleClickMaximize, forKey: Keys.doubleClickMaximize); onChange?() }
     }
@@ -139,6 +137,14 @@ final class AppSettings: ObservableObject {
     }
     @Published var snapLayouts: Bool {
         didSet { defaults.set(snapLayouts, forKey: Keys.snapLayouts) }
+    }
+    /// Snap Layouts flyout when hovering a window's green (zoom) button, like Windows 11's maximize button.
+    @Published var zoomButtonLayouts: Bool {
+        didSet { defaults.set(zoomButtonLayouts, forKey: Keys.zoomButtonLayouts); onChange?() }
+    }
+    /// Clicking the Dock icon of the active app minimizes it; clicking again restores its windows.
+    @Published var dockClickMinimizes: Bool {
+        didSet { defaults.set(dockClickMinimizes, forKey: Keys.dockClickMinimizes); onChange?() }
     }
     @Published var cycleWidths: Bool {
         didSet { defaults.set(cycleWidths, forKey: Keys.cycleWidths); onChange?() }
@@ -172,10 +178,11 @@ final class AppSettings: ObservableObject {
         hideDockIconWhenClosed = d.object(forKey: Keys.hideDockIcon) as? Bool ?? true
         snapAssist = d.object(forKey: Keys.snapAssist) as? Bool ?? true
         cycleWidths = d.object(forKey: Keys.cycleWidths) as? Bool ?? true
-        maximizeCoversDock = d.object(forKey: Keys.maximizeCoversDock) as? Bool ?? true
         doubleClickMaximize = d.object(forKey: Keys.doubleClickMaximize) as? Bool ?? true
         restoreSize = RestoreSize(rawValue: d.string(forKey: Keys.restoreSize) ?? "") ?? .p70
         snapLayouts = d.object(forKey: Keys.snapLayouts) as? Bool ?? true
+        zoomButtonLayouts = d.object(forKey: Keys.zoomButtonLayouts) as? Bool ?? true
+        dockClickMinimizes = d.object(forKey: Keys.dockClickMinimizes) as? Bool ?? true
         let legacyWidth: Double = ["small": 160, "medium": 220, "large": 300][d.string(forKey: Keys.oldThumbnailSize) ?? ""] ?? 240
         thumbnailWidth = (d.object(forKey: Keys.thumbnailWidth) as? Double ?? legacyWidth)
             .clamped(to: AppSettings.thumbnailWidthRange)
