@@ -17,9 +17,12 @@ RELEASE=1 ./build.command
 
 echo "==> Packaging disk image …"
 STAGE="build/dmg"
-RW="build/Paneless-rw.dmg"
+# Built outside your home folder: Finder stores the image's path in the window layout
+# (.DS_Store), and a path under /Users/<name> would reveal your account name.
+WORK="$(mktemp -d /tmp/paneless-dmg.XXXXXX)"
+RW="$WORK/Paneless-rw.dmg"
 DMG="dist/Paneless-$VERSION.dmg"
-rm -rf "$STAGE" "$RW"
+rm -rf "$STAGE"
 mkdir -p "$STAGE/.background" dist
 cp -R "build/Paneless.app" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
@@ -64,7 +67,21 @@ sync
 hdiutil detach "$DEVICE" -quiet || hdiutil detach "$DEVICE" -force -quiet
 rm -f "$DMG"
 hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
-rm -f "$RW"
+rm -rf "$WORK"
+
+echo "==> Checking the disk image for personal paths …"
+CHECK="$(mktemp -d /tmp/paneless-check.XXXXXX)"
+hdiutil attach -readonly -nobrowse -noverify -mountpoint "$CHECK/mnt" "$DMG" -quiet
+LEAKS="$(grep -r -a -l -F -e "$HOME" -e ":Users:$USER:" "$CHECK/mnt" 2>/dev/null || true)"
+hdiutil detach "$CHECK/mnt" -quiet || hdiutil detach "$CHECK/mnt" -force -quiet
+rm -rf "$CHECK"
+if [ -n "$LEAKS" ]; then
+  echo "RELEASE FAILED: the disk image contains your home folder path in:"
+  echo "$LEAKS" | sed "s#$CHECK/mnt#  (dmg)#"
+  rm -f "$DMG"
+  exit 1
+fi
+echo "No personal paths found."
 shasum -a 256 "$DMG" | tee "$DMG.sha256"
 
 echo "==> Signing the update and adding it to appcast.xml …"
