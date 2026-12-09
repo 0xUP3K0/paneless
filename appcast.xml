@@ -5,5 +5,14 @@
     <link>https://github.com/0xUP3K0/paneless</link>
     <description>Updates for Paneless</description>
     <language>en</language>
+    <item>
+      <title>Version 0.4.0</title>
+      <pubDate>Wed, 09 Dec 2026 18:29:34 +0000</pubDate>
+      <sparkle:version>6</sparkle:version>
+      <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<ul><li><b>Automatic updates</b> (Sparkle): Paneless checks for new versions once a day and installs them after asking; every update is verified with a signature before installing. &quot;Check for Updates…&quot; in the app menu, the menu bar icon and Settings → General</li><li><b>Dock previews:</b> point at a Dock icon to see thumbnails of the app&#x27;s windows, including minimized ones and those on other desktops; click one to switch to it, or close or minimize it from its preview (Settings → Snapping → Dock &amp; Desktop)</li><li><b>Aero Shake:</b> shake a window while dragging it to minimize all other windows; shake it again to bring them back</li><li><b>Gap between windows:</b> adjustable from 0 to 20 pt for every snap position, Snap Layouts and Snap Assist (Settings → Snapping)</li><li><b>Alt-Tab actions:</b> while switching, W closes the selected window and M minimizes it</li><li>Window previews now also work for Finder windows (Alt-Tab and Dock)</li><li>Dock settings moved to their own &quot;Dock &amp; Desktop&quot; section</li></ul>]]></description>
+      <enclosure url="https://github.com/0xUP3K0/paneless/releases/download/v0.4.0/Paneless-0.4.0.dmg" length="2243680" type="application/octet-stream" sparkle:edSignature="z22CBpV8LzNvrqUq1WtSow4WviyEf4ADSqvAqlycyvAfPbCoRMvb67bEPdtZia7uGafyoH/Q7ERD/fI506mzBA=="/>
+    </item>
   </channel>
 </rss>

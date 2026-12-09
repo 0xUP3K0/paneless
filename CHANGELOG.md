@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-09)
 
 - **Automatic updates** (Sparkle): Paneless checks for new versions once a day and installs them after asking; every update is verified with a signature before installing. "Check for Updates…" in the app menu, the menu bar icon and Settings → General
 - **Dock previews:** point at a Dock icon to see thumbnails of the app's windows, including minimized ones and those on other desktops; click one to switch to it, or close or minimize it from its preview (Settings → Snapping → Dock & Desktop)
