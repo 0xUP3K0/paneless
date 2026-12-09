@@ -27,11 +27,14 @@ if ! command -v swiftc >/dev/null 2>&1; then
   exit 1
 fi
 
-FRAMEWORKS=(-framework Cocoa -framework Carbon -framework ServiceManagement -framework SwiftUI -framework ScreenCaptureKit)
+source tools/sparkle.sh
+fetch_sparkle
+FRAMEWORKS=(-framework Cocoa -framework Carbon -framework ServiceManagement -framework SwiftUI -framework ScreenCaptureKit
+            -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
 
 echo "==> Compiling …"
 rm -rf build
-mkdir -p "build/$APP/Contents/MacOS" "build/$APP/Contents/Resources"
+mkdir -p "build/$APP/Contents/MacOS" "build/$APP/Contents/Resources" "build/$APP/Contents/Frameworks"
 if [ "$RELEASE" = 1 ]; then
   for ARCH in arm64 x86_64; do
     swiftc -O -swift-version 5 -target "$ARCH-apple-macos$MIN_MACOS" "${FRAMEWORKS[@]}" \
@@ -43,6 +46,8 @@ else
     -o "build/$APP/Contents/MacOS/$EXEC" Sources/*.swift
 fi
 cp Info.plist "build/$APP/Contents/Info.plist"
+# Sparkle stays as shipped, with its own signature (ditto keeps the framework's symlinks intact).
+ditto "$SPARKLE_DIR/Sparkle.framework" "build/$APP/Contents/Frameworks/Sparkle.framework"
 iconutil -c icns AppIcon.iconset -o "build/$APP/Contents/Resources/AppIcon.icns"
 
 # --- Stable signature: macOS ties permissions to it, so they survive rebuilds/updates ---

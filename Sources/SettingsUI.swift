@@ -119,6 +119,20 @@ struct SnappingTab: View {
                     ForEach(AppSettings.RestoreSize.allCases) { Text($0.title).tag($0) }
                 }
                 .disabled(!settings.doubleClickMaximize)
+                LabeledContent {
+                    HStack(spacing: 10) {
+                        Slider(value: $settings.windowGap, in: AppSettings.windowGapRange, step: 1)
+                            .frame(width: 200)
+                        Text(settings.windowGap == 0 ? "None" : "\(Int(settings.windowGap)) pt")
+                            .monospacedDigit().foregroundStyle(.secondary).frame(width: 44, alignment: .trailing)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Gap between windows")
+                        Text("Space between snapped windows and around the screen edge.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Toggle(isOn: $settings.snapLayouts) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Snap Layouts")
@@ -160,10 +174,27 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+            }
+
+            Section("Dock & Desktop") {
+                Toggle(isOn: $settings.dockPreviews) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Window previews on the Dock")
+                        Text("Point at a Dock icon to see its windows. Click one to switch to it; close or minimize it from its preview.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Toggle(isOn: $settings.dockClickMinimizes) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Click the Dock icon again to minimize")
                         Text("Clicking the Dock icon of the app you're using minimizes its windows; click again to bring them all back.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: $settings.aeroShake) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Shake to minimize other windows")
+                        Text("Shake a window back and forth while dragging it to minimize all others. Shake again to bring them back.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -334,6 +365,9 @@ struct AltTabTab: View {
                     }
                 }
                 Toggle("Include minimized windows", isOn: $settings.altTabIncludeMinimized)
+                LabeledContent("While switching") {
+                    Text("W close · M minimize").foregroundStyle(.secondary)
+                }
                 LabeledContent("Preview size") {
                     Slider(value: $settings.thumbnailWidth, in: AppSettings.thumbnailWidthRange, step: 10) {
                         EmptyView()
@@ -515,6 +549,8 @@ struct GeneralTab: View {
                 FooterNote("Closing this window keeps Paneless running in the background. To quit it completely, press ⌘Q while this window is open or use Quit in the menu bar icon.")
             }
 
+            UpdatesSection()
+
             Section("Permissions") {
                 PermissionRow(title: "Accessibility",
                               detail: "Required to move and resize windows and for the Alt-Tab shortcut.",
@@ -586,5 +622,42 @@ struct FooterNote: View {
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+// MARK: - Updates (General tab)
+
+@MainActor
+struct UpdatesSection: View {
+    @ObservedObject private var updates = Updates.shared
+
+    var body: some View {
+        Section {
+            if updates.isAvailable {
+                Toggle(isOn: Binding(get: { updates.automaticallyChecks },
+                                     set: { updates.automaticallyChecks = $0 })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Check for updates automatically")
+                        Text(lastCheckText).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("Check for Updates…") { updates.checkForUpdates(nil) }
+                }
+            } else {
+                Text("Updates are off in this build (no update key). Download new versions from GitHub Releases.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Updates")
+        }
+    }
+
+    private var lastCheckText: String {
+        guard let d = updates.lastCheck else { return "Not checked yet." }
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        return "Last checked \(f.localizedString(for: d, relativeTo: Date()))."
     }
 }

@@ -5,6 +5,16 @@ import Cocoa
 
 // MARK: - Geometry (AX coordinates: origin top-left of the primary screen)
 
+extension SnapAction {
+    /// Halves, quarters and thirds: positions that tile the screen.
+    var isZone: Bool {
+        switch self {
+        case .maximize, .center, .restore, .nextDisplay, .previousDisplay, .showDesktop: return false
+        default: return true
+        }
+    }
+}
+
 @MainActor
 enum Geometry {
     static var primaryHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
@@ -45,7 +55,21 @@ enum Geometry {
     /// Target rectangle (AX coordinates) for an action on a given screen.
     static func target(for action: SnapAction, on screen: NSScreen, current: CGRect) -> CGRect? {
         if action == .maximize { return maximizeFrame(screen) }
-        return rect(for: action, in: usableFrame(screen), current: current)
+        let v = usableFrame(screen)
+        return rect(for: action, in: v, current: current).map { withGap($0, in: v, for: action) }
+    }
+
+    /// Applies the "gap between windows" setting to a snap zone: the full gap along the screen
+    /// edges, half of it on edges shared with a neighbor, so neighboring windows end up exactly one gap apart.
+    /// Maximize, center and restore are left alone.
+    static func withGap(_ r: CGRect, in v: CGRect, for action: SnapAction) -> CGRect {
+        let g = CGFloat(AppSettings.shared.windowGap)
+        guard g > 0, action.isZone else { return r }
+        func edge(_ a: CGFloat, _ b: CGFloat) -> CGFloat { abs(a - b) < 2 ? g : g / 2 }
+        let l = edge(r.minX, v.minX), rt = edge(r.maxX, v.maxX)
+        let t = edge(r.minY, v.minY), b = edge(r.maxY, v.maxY)
+        return rounded(CGRect(x: r.minX + l, y: r.minY + t,
+                              width: max(r.width - l - rt, 50), height: max(r.height - t - b, 50)))
     }
 
     static func axPoint(fromCocoa p: CGPoint) -> CGPoint {
@@ -424,16 +448,17 @@ final class WindowManager {
     fileprivate func alignIfOversized(_ w: AXUIElement, target: CGRect, screen: NSScreen) {
         guard let actual = frame(of: w) else { return }
         let usable = Geometry.usableFrame(screen)
+        let tol = CGFloat(AppSettings.shared.windowGap) + 2  // zone edges sit one gap inside the screen
         var origin = actual.origin
         if actual.width > target.width + 2 {
-            if abs(target.maxX - usable.maxX) < 2 { origin.x = usable.maxX - actual.width }
-            else if abs(target.minX - usable.minX) < 2 { origin.x = usable.minX }
+            if abs(target.maxX - usable.maxX) < tol { origin.x = target.maxX - actual.width }
+            else if abs(target.minX - usable.minX) < tol { origin.x = target.minX }
             else { origin.x = target.midX - actual.width / 2 }
             origin.x = max(usable.minX, min(origin.x, usable.maxX - actual.width))
         }
         if actual.height > target.height + 2 {
-            if abs(target.maxY - usable.maxY) < 2 { origin.y = usable.maxY - actual.height }
-            else if abs(target.minY - usable.minY) < 2 { origin.y = usable.minY }
+            if abs(target.maxY - usable.maxY) < tol { origin.y = target.maxY - actual.height }
+            else if abs(target.minY - usable.minY) < tol { origin.y = target.minY }
             else { origin.y = target.midY - actual.height / 2 }
             origin.y = max(usable.minY, min(origin.y, usable.maxY - actual.height))
         }

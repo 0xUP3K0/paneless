@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Paneless</title>
+    <link>https://github.com/0xUP3K0/paneless</link>
+    <description>Updates for Paneless</description>
+    <language>en</language>
+  </channel>
+</rss>

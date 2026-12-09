@@ -1,6 +1,8 @@
 # Build output
 build/
 dist/
+vendor/
+sparkle-keys.log
 build.log
 build.log.*
 
@@ -14,3 +16,6 @@ build.log.*
 
 # macOS
 .DS_Store
+
+# Python
+__pycache__/

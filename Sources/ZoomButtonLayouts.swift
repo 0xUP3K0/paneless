@@ -112,6 +112,9 @@ final class ZoomButtonFlyout {
         guard let frame = panel?.frame else { return }
         if frame.contains(p) {
             leftAt = nil
+            // Paneless isn't the active app here, so macOS would keep the cursor of the app behind
+            // (e.g. the text cursor): show the normal arrow over the panel.
+            NSCursor.arrow.set()
             let item = item(at: p)
             if model.hovered != item { model.hovered = item }
             // Fallback for clicks that don't reach the local monitor.

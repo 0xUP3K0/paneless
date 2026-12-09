@@ -123,6 +123,31 @@ enum WindowEnumerator {
     }
 }
 
+// MARK: - Closing and minimizing a window (shared by Alt-Tab and the Dock previews)
+
+@MainActor
+enum WindowActions {
+    static func close(_ item: WindowInfo) {
+        if item.pid == getpid() {
+            NSApp.windows.first { $0.windowNumber == Int(item.id) }?.performClose(nil)
+        } else if let w = WindowFocuser.axWindow(for: item) {
+            var button: CFTypeRef?
+            if AXUIElementCopyAttributeValue(w, kAXCloseButtonAttribute as CFString, &button) == .success,
+               let b = button, CFGetTypeID(b) == AXUIElementGetTypeID() {
+                AXUIElementPerformAction(b as! AXUIElement, kAXPressAction as CFString)
+            }
+        }
+    }
+
+    static func minimize(_ item: WindowInfo) {
+        if item.pid == getpid() {
+            NSApp.windows.first { $0.windowNumber == Int(item.id) }?.miniaturize(nil)
+        } else if let w = WindowFocuser.axWindow(for: item) {
+            AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+        }
+    }
+}
+
 // MARK: - Bringing a window to the front
 
 /// WindowServer call used by window switchers to make a process frontmost with a specific window.
@@ -274,7 +299,9 @@ final class ThumbnailProvider {
             }
             let content: SCShareableContent
             do {
-                content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+                // Desktop windows must stay included: macOS counts Finder's windows among them. Only the
+                // requested window IDs are captured anyway.
+                content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 self.permissionDenied = false
             } catch {
                 self.permissionDenied = true
@@ -629,6 +656,12 @@ final class AltTabController {
                 resizePreviews(by: delta)
                 return true
             }
+            // W / M act on the selected window (layout-independent: by the character typed).
+            switch KeyNames.translate(UInt32(keyCode))?.lowercased() {
+            case "w": act(.close); return true
+            case "m": act(.minimize); return true
+            default: break
+            }
             switch keyCode {
             case kVK_Escape: cancel()
             case kVK_LeftArrow: model.step(-1)
@@ -864,6 +897,33 @@ final class AltTabController {
             FocusHistory.shared.touch(item.id)
             WindowFocuser.focus(item)
         }
+    }
+
+    // MARK: Acting on the selected window
+
+    enum WindowAction { case close, minimize }
+
+    /// W closes the selected window, M minimizes it; the switcher stays open.
+    private func act(_ action: WindowAction) {
+        guard let item = model.selectedItem else { return }
+        let index = model.selected
+
+        switch action {
+        case .close:
+            WindowActions.close(item)
+        case .minimize:
+            guard !item.isMinimized else { return }
+            WindowActions.minimize(item)
+            if AppSettings.shared.altTabIncludeMinimized {
+                model.items[index].isMinimized = true // stays in the list, marked as minimized
+                return
+            }
+        }
+        model.items.remove(at: index)
+        if model.items.isEmpty { cancel(); return }
+        model.selected = min(index, model.items.count - 1)
+        updateColumns()
+        refit()
     }
 
     private func cancel() {

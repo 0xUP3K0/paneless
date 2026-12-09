@@ -123,7 +123,7 @@ final class SnapAssist {
 
     private func showNext(delay: TimeInterval) {
         guard let zone = remaining.first, let scr = screen,
-              let area = Geometry.rect(for: zone, in: Geometry.usableFrame(scr), current: .zero) else {
+              let area = Geometry.target(for: zone, on: scr, current: .zero) else {
             dismiss()
             return
         }

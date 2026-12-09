@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Automatic updates** (Sparkle): Paneless checks for new versions once a day and installs them after asking; every update is verified with a signature before installing. "Check for Updates…" in the app menu, the menu bar icon and Settings → General
+- **Dock previews:** point at a Dock icon to see thumbnails of the app's windows, including minimized ones and those on other desktops; click one to switch to it, or close or minimize it from its preview (Settings → Snapping → Dock & Desktop)
+- **Aero Shake:** shake a window while dragging it to minimize all other windows; shake it again to bring them back
+- **Gap between windows:** adjustable from 0 to 20 pt for every snap position, Snap Layouts and Snap Assist (Settings → Snapping)
+- **Alt-Tab actions:** while switching, W closes the selected window and M minimizes it
+- Window previews now also work for Finder windows (Alt-Tab and Dock)
+- Dock settings moved to their own "Dock & Desktop" section
+
 ## 0.3.0 (2026-12-08)
 
 - **Window menu on the green button:** hover the green button of any window for a menu like macOS' own (Move & Resize, Fill & Arrange, Full Screen), extended with quarters, thirds, center, Snap Layouts with Snap Assist and Move to Next Display (Settings → Snapping)

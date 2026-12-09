@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.onChange = { [weak self] in self?.applyAll() }
         AppDelegate.dragSnapperRef = dragSnapper
         applyAll()
+        Updates.shared.start()
 
         // macOS' own edge tiling fights with drag-to-snap – offer to turn it off (once).
         // macOS' green-button menu overlaps the Snap Layouts flyout – offer to hide it (once).
@@ -134,6 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         TitleBarDoubleClick.shared.setEnabled(settings.doubleClickMaximize)
         ZoomButtonFlyout.shared.setEnabled(settings.zoomButtonLayouts)
         DockMinimizer.shared.setEnabled(settings.dockClickMinimizes)
+        DockPreview.shared.setEnabled(settings.dockPreviews)
+        AeroShake.shared.setEnabled(settings.aeroShake)
         updateStatusItem()
         DockIcon.update()
     }
@@ -148,6 +151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let app = NSMenu(title: appDisplayName)
         app.addItem(withTitle: "About \(appDisplayName)",
                     action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let update = app.addItem(withTitle: "Check for Updates…",
+                                 action: #selector(Updates.checkForUpdates(_:)), keyEquivalent: "")
+        update.target = Updates.shared
         app.addItem(.separator())
         let prefs = app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         prefs.target = self
@@ -257,6 +263,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         login.target = self
         login.state = LoginItem.isRegistered ? .on : .off
         menu.addItem(login)
+
+        if Updates.shared.isAvailable {
+            let update = NSMenuItem(title: "Check for Updates…", action: #selector(Updates.checkForUpdates(_:)), keyEquivalent: "")
+            update.target = Updates.shared
+            menu.addItem(update)
+        }
 
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit \(appDisplayName)", action: #selector(quit), keyEquivalent: "q")

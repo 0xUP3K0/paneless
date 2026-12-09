@@ -5,7 +5,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist)"
+MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Info.plist)"
 VOL="Paneless"
+source tools/sparkle.sh
+if [ -z "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' Info.plist 2>/dev/null)" ]; then
+  echo "No update key in Info.plist yet – double-click tools/sparkle-keys.command once first."
+  exit 1
+fi
 RELEASE=1 ./build.command
 
 echo "==> Packaging disk image …"
@@ -60,6 +67,14 @@ hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
 rm -f "$RW"
 shasum -a 256 "$DMG" | tee "$DMG.sha256"
 
+echo "==> Signing the update and adding it to appcast.xml …"
+SIGNATURE="$("$SPARKLE_DIR/bin/sign_update" -p "$DMG")"
+LENGTH="$(stat -f%z "$DMG")"
+URL="https://github.com/0xUP3K0/paneless/releases/download/v$VERSION/Paneless-$VERSION.dmg"
+python3 tools/appcast.py "$VERSION" "$BUILD_NUMBER" "$MIN_OS" "$URL" "$LENGTH" "$SIGNATURE"
+
 echo
 echo "RELEASE OK → $DMG"
+echo "Next: create release v$VERSION on GitHub with this DMG, THEN run push.command –"
+echo "pushing appcast.xml is what makes the update appear in everyone's Paneless."
 open dist

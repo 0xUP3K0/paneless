@@ -118,11 +118,7 @@ final class DockMinimizer {
     private func evaluate() {
         guard let hit else { return }
         self.hit = nil
-        let path = Self.normalized(hit.bundleURL)
-        let bundleID = Bundle(url: hit.bundleURL)?.bundleIdentifier
-        guard let app = NSWorkspace.shared.runningApplications.first(where: { app in
-            (app.bundleURL.map(Self.normalized) == path) || (bundleID != nil && app.bundleIdentifier == bundleID)
-        }) else {
+        guard let app = Self.runningApp(forBundleURL: hit.bundleURL) else {
             DiagLog.line("dock: no running app for \(hit.bundleURL.path)")
             return
         }
@@ -161,7 +157,7 @@ final class DockMinimizer {
     // MARK: Helpers
 
     /// Cheap pre-check: is the point in the strip where the Dock lives?
-    private static func isNearDock(_ p: CGPoint) -> Bool {
+    static func isNearDock(_ p: CGPoint) -> Bool {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) else { return false }
         let f = screen.frame
         let orientation = (CFPreferencesCopyAppValue("orientation" as CFString, "com.apple.dock" as CFString) as? String) ?? "bottom"
@@ -190,6 +186,15 @@ final class DockMinimizer {
         guard AXUIElementCopyAttributeValue(el, kAXURLAttribute as CFString, &urlRef) == .success,
               let url = urlRef as? URL else { return nil }
         return DockHit(bundleURL: url)
+    }
+
+    /// The running app behind a Dock icon's bundle URL (by path, or by app ID if the paths differ slightly).
+    static func runningApp(forBundleURL url: URL) -> NSRunningApplication? {
+        let path = normalized(url)
+        let bundleID = Bundle(url: url)?.bundleIdentifier
+        return NSWorkspace.shared.runningApplications.first { app in
+            (app.bundleURL.map(normalized) == path) || (bundleID != nil && app.bundleIdentifier == bundleID)
+        }
     }
 
     private static func normalized(_ url: URL) -> String {

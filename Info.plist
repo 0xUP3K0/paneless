@@ -2,33 +2,39 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key>
-    <string>Paneless</string>
-    <key>CFBundleDisplayName</key>
-    <string>Paneless</string>
-    <key>CFBundleIdentifier</key>
-    <string>io.github.up3k0.paneless</string>
-    <key>CFBundleExecutable</key>
-    <string>Paneless</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>0.3.0</string>
-    <key>CFBundleVersion</key>
-    <string>5</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-    <key>LSApplicationCategoryType</key>
-    <string>public.app-category.productivity</string>
-    <key>NSPrincipalClass</key>
-    <string>NSApplication</string>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSHumanReadableCopyright</key>
-    <string>Windows-style window management for macOS · MIT License</string>
-    <key>NSScreenCaptureUsageDescription</key>
-    <string>Shows live previews of your windows in the Alt-Tab switcher.</string>
+	<key>CFBundleDisplayName</key>
+	<string>Paneless</string>
+	<key>CFBundleExecutable</key>
+	<string>Paneless</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.up3k0.paneless</string>
+	<key>CFBundleName</key>
+	<string>Paneless</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.3.0</string>
+	<key>CFBundleVersion</key>
+	<string>5</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Windows-style window management for macOS · MIT License</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Shows live previews of your windows in the Alt-Tab switcher.</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://raw.githubusercontent.com/0xUP3K0/paneless/main/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>AJYB2TpFxP23nl0Ed6EUnM3m/Ne8GqdUzweBYMqHrJo=</string>
 </dict>
 </plist>

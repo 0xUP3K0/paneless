@@ -94,6 +94,9 @@ final class AppSettings: ObservableObject {
         static let snapLayouts = "snapLayoutsEnabled"
         static let zoomButtonLayouts = "zoomButtonSnapLayouts"
         static let dockClickMinimizes = "dockClickMinimizes"
+        static let windowGap = "windowGap"
+        static let dockPreviews = "dockPreviews"
+        static let aeroShake = "aeroShake"
         static let doubleClickMaximize = "doubleClickTitleBarMaximize"
         static let restoreSize = "unmaximizeSize"
     }
@@ -146,6 +149,19 @@ final class AppSettings: ObservableObject {
     @Published var dockClickMinimizes: Bool {
         didSet { defaults.set(dockClickMinimizes, forKey: Keys.dockClickMinimizes); onChange?() }
     }
+    /// Space between snapped windows and around the screen edge, in points (0 = none).
+    @Published var windowGap: Double {
+        didSet { defaults.set(windowGap, forKey: Keys.windowGap) }
+    }
+    static let windowGapRange: ClosedRange<Double> = 0...20
+    /// Window thumbnails when pointing at a Dock icon.
+    @Published var dockPreviews: Bool {
+        didSet { defaults.set(dockPreviews, forKey: Keys.dockPreviews); onChange?() }
+    }
+    /// Shake a window while dragging it to minimize all others (shake again to bring them back).
+    @Published var aeroShake: Bool {
+        didSet { defaults.set(aeroShake, forKey: Keys.aeroShake); onChange?() }
+    }
     @Published var cycleWidths: Bool {
         didSet { defaults.set(cycleWidths, forKey: Keys.cycleWidths); onChange?() }
     }
@@ -183,6 +199,9 @@ final class AppSettings: ObservableObject {
         snapLayouts = d.object(forKey: Keys.snapLayouts) as? Bool ?? true
         zoomButtonLayouts = d.object(forKey: Keys.zoomButtonLayouts) as? Bool ?? true
         dockClickMinimizes = d.object(forKey: Keys.dockClickMinimizes) as? Bool ?? true
+        windowGap = (d.object(forKey: Keys.windowGap) as? Double ?? 0).clamped(to: AppSettings.windowGapRange)
+        dockPreviews = d.object(forKey: Keys.dockPreviews) as? Bool ?? true
+        aeroShake = d.object(forKey: Keys.aeroShake) as? Bool ?? true
         let legacyWidth: Double = ["small": 160, "medium": 220, "large": 300][d.string(forKey: Keys.oldThumbnailSize) ?? ""] ?? 240
         thumbnailWidth = (d.object(forKey: Keys.thumbnailWidth) as? Double ?? legacyWidth)
             .clamped(to: AppSettings.thumbnailWidthRange)
