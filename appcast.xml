@@ -6,6 +6,15 @@
     <description>Updates for Paneless</description>
     <language>en</language>
     <item>
+      <title>Version 0.5.0</title>
+      <pubDate>Tue, 29 Dec 2026 15:28:40 +0000</pubDate>
+      <sparkle:version>7</sparkle:version>
+      <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<ul><li>By default Paneless now starts minimized</li><li>Added a new windows-like screenshot menu</li><li>You can now press Command + F to search through the settings</li></ul>]]></description>
+      <enclosure url="https://github.com/0xUP3K0/paneless/releases/download/v0.5.0/Paneless-0.5.0.dmg" length="2494630" type="application/octet-stream" sparkle:edSignature="GD2kgJ6PLJXmwwYbvQBvECKY1k/fNPxTRzR8uY8oNuKfdT1bwwsGWacri+DQuNVYeu0SZyw6igVOWLEBFHroAQ=="/>
+    </item>
+    <item>
       <title>Version 0.4.0</title>
       <pubDate>Wed, 09 Dec 2026 18:29:34 +0000</pubDate>
       <sparkle:version>6</sparkle:version>
