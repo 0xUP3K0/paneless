@@ -1,11 +1,11 @@
 // Paneless – Persisted settings and launch at login.
 // https://github.com/0xUP3K0/paneless · MIT License
 
+import Carbon.HIToolbox
 import Cocoa
 import ServiceManagement
 
 let appDisplayName = "Paneless"
-let appTagline = "Windows-style window management for macOS"
 
 @MainActor
 final class AppSettings: ObservableObject {
@@ -46,6 +46,30 @@ final class AppSettings: ObservableObject {
             case .command: return .maskCommand
             case .control: return .maskControl
             }
+        }
+    }
+
+    /// The only keys the screenshot can use – a free choice could leave it without a shortcut
+    /// (or on keys macOS grabs first), with no way to record a new one.
+    enum ScreenshotKeys: String, CaseIterable, Identifiable {
+        case commandShiftS, optionShiftS, commandShift4
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .commandShiftS: return "⌘ Command + ⇧ Shift + S  (replaces macOS' screenshot menu)"
+            case .optionShiftS: return "⌥ Option + ⇧ Shift + S"
+            case .commandShift4: return "⌘ Command + ⇧ Shift + 4  (replaces macOS' area screenshot)"
+            }
+        }
+        var shortcut: Shortcut {
+            switch self {
+            case .commandShiftS: return Shortcut(kVK_ANSI_S, cmdKey | shiftKey)
+            case .optionShiftS: return Shortcut(kVK_ANSI_S, optionKey | shiftKey)
+            case .commandShift4: return Shortcut(kVK_ANSI_4, cmdKey | shiftKey)
+            }
+        }
+        init(_ shortcut: Shortcut?) {
+            self = ScreenshotKeys.allCases.first { $0.shortcut == shortcut } ?? .commandShiftS
         }
     }
 
@@ -97,6 +121,7 @@ final class AppSettings: ObservableObject {
         static let windowGap = "windowGap"
         static let dockPreviews = "dockPreviews"
         static let aeroShake = "aeroShake"
+        static let windowsScreenshot = "windowsScreenshot"
         static let doubleClickMaximize = "doubleClickTitleBarMaximize"
         static let restoreSize = "unmaximizeSize"
     }
@@ -162,6 +187,11 @@ final class AppSettings: ObservableObject {
     @Published var aeroShake: Bool {
         didSet { defaults.set(aeroShake, forKey: Keys.aeroShake); onChange?() }
     }
+    /// Windows-style screenshot (like Win+Shift+S): the screen freezes, you select an area,
+    /// and only that area is kept – copied to the clipboard and saved as a file.
+    @Published var windowsScreenshot: Bool {
+        didSet { defaults.set(windowsScreenshot, forKey: Keys.windowsScreenshot); onChange?() }
+    }
     @Published var cycleWidths: Bool {
         didSet { defaults.set(cycleWidths, forKey: Keys.cycleWidths); onChange?() }
     }
@@ -202,6 +232,7 @@ final class AppSettings: ObservableObject {
         windowGap = (d.object(forKey: Keys.windowGap) as? Double ?? 0).clamped(to: AppSettings.windowGapRange)
         dockPreviews = d.object(forKey: Keys.dockPreviews) as? Bool ?? true
         aeroShake = d.object(forKey: Keys.aeroShake) as? Bool ?? true
+        windowsScreenshot = d.object(forKey: Keys.windowsScreenshot) as? Bool ?? true
         let legacyWidth: Double = ["small": 160, "medium": 220, "large": 300][d.string(forKey: Keys.oldThumbnailSize) ?? ""] ?? 240
         thumbnailWidth = (d.object(forKey: Keys.thumbnailWidth) as? Double ?? legacyWidth)
             .clamped(to: AppSettings.thumbnailWidthRange)
@@ -216,6 +247,10 @@ final class AppSettings: ObservableObject {
                 loaded[action] = action.defaultShortcut
             }
         }
+        // The screenshot always has one of its fixed choices (older builds allowed any keys or none).
+        let shot = ScreenshotKeys(loaded[.screenshot]).shortcut
+        for (a, sc) in loaded where sc == shot && a != .screenshot { loaded[a] = nil }
+        loaded[.screenshot] = shot
         shortcuts = loaded
     }
 
@@ -235,6 +270,10 @@ final class AppSettings: ObservableObject {
     func resetShortcuts() {
         var map: [SnapAction: Shortcut] = [:]
         for a in SnapAction.allCases { map[a] = a.defaultShortcut }
+        // The screenshot's keys are chosen in the Screenshot tab, not in the Shortcuts tab.
+        let shot = ScreenshotKeys(shortcuts[.screenshot]).shortcut
+        for (a, sc) in map where sc == shot && a != .screenshot { map[a] = nil }
+        map[.screenshot] = shot
         shortcuts = map
         persistShortcuts()
         onChange?()

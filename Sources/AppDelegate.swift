@@ -18,12 +18,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var launchedAtLogin = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // Started by "Launch at login"? Then start quietly in the background.
+        // Started at login (by "Launch at login", or reopened by macOS)? Then start quietly in the
+        // background; the settings stay one click away in the menu bar or the Dock.
+        // The login-item marker isn't always sent for apps registered with SMAppService, so a start
+        // within the first 2 minutes of the login session counts as well.
         if let event = NSAppleEventManager.shared().currentAppleEvent,
            event.eventID == AEEventID(kAEOpenApplication),
            event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem) {
             launchedAtLogin = true
+        } else if let age = AppDelegate.loginSessionAge(), age < 120 {
+            launchedAtLogin = true
         }
+    }
+
+    /// Seconds since this user logged in at the Mac's screen (from the login records), nil if unknown.
+    static func loginSessionAge() -> TimeInterval? {
+        let me = NSUserName()
+        var newest: Int = 0
+        setutxent()
+        defer { endutxent() }
+        while let entry = getutxent() {
+            var e = entry.pointee
+            guard Int32(e.ut_type) == USER_PROCESS else { continue }
+            let user = withUnsafeBytes(of: &e.ut_user) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            let line = withUnsafeBytes(of: &e.ut_line) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            guard user == me, line == "console" else { continue }
+            newest = max(newest, Int(e.ut_tv.tv_sec))
+        }
+        return newest > 0 ? Date().timeIntervalSince1970 - TimeInterval(newest) : nil
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -35,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         HotKeyCenter.shared.installHandler()
         HotKeyCenter.shared.onAction = { action in WindowManager.shared.perform(action) }
+        quitOnSIGTERM()
         settings.onChange = { [weak self] in self?.applyAll() }
         AppDelegate.dragSnapperRef = dragSnapper
         applyAll()
@@ -109,6 +132,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Closing the window keeps snapping & Alt-Tab running; ⌘Q quits.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// `pkill` / `kill` (SIGTERM) quits normally too, so the macOS shortcuts are given back.
+    private var termSource: DispatchSourceSignal?
+
+    private func quitOnSIGTERM() {
+        signal(SIGTERM, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        src.setEventHandler {
+            MainActor.assumeIsolated {
+                SystemShortcutGuard.shared.restore()
+                NSApp.terminate(nil)
+            }
+        }
+        src.resume()
+        termSource = src
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SystemShortcutGuard.shared.restore() // give macOS its shortcuts back
+    }
+
     /// Reacts to permission changes without needing a restart.
     func checkPermissions() {
         let trusted = isTrusted(prompt: false)
@@ -126,8 +169,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if settings.isRecordingShortcut {
             HotKeyCenter.shared.unregisterAll()
         } else {
-            let failed = HotKeyCenter.shared.register(settings.shortcuts)
+            // The screenshot shortcut only exists while its toggle is on (frees its keys for other apps otherwise).
+            let active = settings.shortcuts.filter { $0.key != .screenshot || settings.windowsScreenshot }
+            let failed = HotKeyCenter.shared.register(active)
             if failed != settings.failedShortcuts { settings.failedShortcuts = failed }
+            // macOS' own screenshot shortcuts would grab the same keys first (e.g. ⌘⇧S set in System Settings).
+            SystemShortcutGuard.shared.reserve(settings.windowsScreenshot ? settings.shortcuts[.screenshot] : nil)
         }
         if settings.dragToSnap { dragSnapper.start() } else { dragSnapper.stop() }
         AltTabController.shared.setEnabled(settings.altTabEnabled)
@@ -183,6 +230,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        // Fixed ⌘F (not recordable): search the settings.
+        let find = edit.addItem(withTitle: "Find…", action: #selector(SettingsWindowController.showSearch(_:)), keyEquivalent: "f")
+        find.target = SettingsWindowController.shared
         editItem.submenu = edit
 
         let windowItem = NSMenuItem()

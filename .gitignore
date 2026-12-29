@@ -19,3 +19,6 @@ build.log.*
 
 # Python
 __pycache__/
+
+# Local diagnostics
+diag-*

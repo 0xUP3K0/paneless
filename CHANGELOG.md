@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (2026-12-29)
+
+- By default Paneless now starts minimized
+- Added a new windows-like screenshot menu
+- You can now press Command + F to search through the settings
+
 ## 0.4.0 (2026-12-09)
 
 - **Automatic updates** (Sparkle): Paneless checks for new versions once a day and installs them after asking; every update is verified with a signature before installing. "Check for Updates…" in the app menu, the menu bar icon and Settings → General

@@ -9,7 +9,7 @@ extension SnapAction {
     /// Halves, quarters and thirds: positions that tile the screen.
     var isZone: Bool {
         switch self {
-        case .maximize, .center, .restore, .nextDisplay, .previousDisplay, .showDesktop: return false
+        case .maximize, .center, .restore, .nextDisplay, .previousDisplay, .showDesktop, .screenshot: return false
         default: return true
         }
     }
@@ -135,7 +135,7 @@ enum Geometry {
         case .center:
             let cw = min(current.width, v.width), ch = min(current.height, v.height)
             return rounded(CGRect(x: v.minX + (v.width - cw) / 2, y: v.minY + (v.height - ch) / 2, width: cw, height: ch))
-        case .restore, .nextDisplay, .previousDisplay, .showDesktop:
+        case .restore, .nextDisplay, .previousDisplay, .showDesktop, .screenshot:
             return nil
         }
     }
@@ -346,6 +346,10 @@ final class WindowManager {
         if requested == .showDesktop {
             guard isTrusted(prompt: false) else { _ = isTrusted(prompt: true); return }
             DesktopToggler.shared.toggle()
+            return
+        }
+        if requested == .screenshot {
+            ScreenSnipper.shared.start()
             return
         }
         // Our own windows: handled directly (AX calls into our own process would block the main thread).

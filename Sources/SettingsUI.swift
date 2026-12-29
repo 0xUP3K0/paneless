@@ -13,6 +13,9 @@ import Carbon.HIToolbox
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
     private var window: NSWindow?
+    private var tabs: NSTabViewController?
+    private var searchSheet: NSWindow?
+    private var searchClickMonitor: Any?
 
     var isOpen: Bool { window?.isVisible ?? false }
 
@@ -32,14 +35,21 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             tabs.tabStyle = .toolbar
             tabs.transitionOptions = [.crossfade]
             tabs.canPropagateSelectedChildViewControllerTitle = false // keep "Paneless" as window title
-            tabs.addTabViewItem(page(GeneralTab(), title: "General", symbol: "gearshape"))
-            tabs.addTabViewItem(page(SnappingTab(), title: "Snapping", symbol: "rectangle.split.2x1"))
-            tabs.addTabViewItem(page(AltTabTab(), title: "Alt-Tab", symbol: "rectangle.on.rectangle"))
-            tabs.addTabViewItem(page(ShortcutsTab(), title: "Shortcuts", symbol: "keyboard"))
+            for p in SettingsPage.allCases {
+                switch p {
+                case .general: tabs.addTabViewItem(page(SearchScroll { GeneralTab() }, title: p.title, symbol: p.symbol))
+                case .snapping: tabs.addTabViewItem(page(SearchScroll { SnappingTab() }, title: p.title, symbol: p.symbol))
+                case .altTab: tabs.addTabViewItem(page(SearchScroll { AltTabTab() }, title: p.title, symbol: p.symbol))
+                case .screenshot: tabs.addTabViewItem(page(SearchScroll { ScreenshotTab() }, title: p.title, symbol: p.symbol))
+                case .shortcuts: tabs.addTabViewItem(page(SearchScroll { ShortcutsTab() }, title: p.title, symbol: p.symbol))
+                }
+            }
+            self.tabs = tabs
 
             let w = NSWindow(contentViewController: tabs)
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.titlebarSeparatorStyle = .none   // no line/shadow under the tabs (also in full screen)
+            w.isRestorable = false   // macOS must not reopen it at login ("Reopen windows when logging back in")
             w.toolbarStyle = .preference
             w.title = appDisplayName
             w.isReleasedWhenClosed = false
@@ -60,6 +70,45 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 SettingsWindowController.shared.window?.makeKeyAndOrderFront(nil)
             }
         }
+    }
+
+    // MARK: Search (⌘F – Edit → Find…; fixed, not a recordable shortcut)
+
+    @objc func showSearch(_ sender: Any?) {
+        if !isOpen { show() }
+        guard let window, window.attachedSheet == nil else { return }
+        let view = SettingsSearchView(
+            onPick: { entry in SettingsWindowController.shared.reveal(entry) },
+            onCancel: { SettingsWindowController.shared.endSearch() })
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = .preferredContentSize
+        let sheet = NSWindow(contentViewController: host)
+        searchSheet = sheet
+        window.beginSheet(sheet)
+        // A click anywhere outside the search closes it, like Esc.
+        searchClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            let clickedWindow = event.window
+            let closed: Bool = MainActor.assumeIsolated {
+                let c = SettingsWindowController.shared
+                guard let sheet = c.searchSheet, clickedWindow !== sheet else { return false }
+                c.endSearch()
+                return true
+            }
+            return closed ? nil : event // a click outside only closes the search
+        }
+    }
+
+    func endSearch() {
+        if let m = searchClickMonitor { NSEvent.removeMonitor(m) }
+        searchClickMonitor = nil
+        if let sheet = searchSheet { window?.endSheet(sheet) }
+        searchSheet = nil
+    }
+
+    private func reveal(_ entry: SearchEntry) {
+        endSearch()
+        tabs?.selectedTabViewItemIndex = entry.page.rawValue
+        SettingsSearch.shared.reveal(entry.id)
     }
 
     /// Closing the window: keep running in the background, hide the Dock icon (if enabled).
@@ -108,6 +157,7 @@ struct SnappingTab: View {
             }
             Section {
                 Toggle("Snap windows by dragging them to screen edges and corners", isOn: $settings.dragToSnap)
+                    .searchAnchor("snap.drag")
                 Toggle(isOn: $settings.doubleClickMaximize) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Double-click a title bar to maximize / restore")
@@ -115,10 +165,12 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("snap.doubleClick")
                 Picker("Size when making it smaller", selection: $settings.restoreSize) {
                     ForEach(AppSettings.RestoreSize.allCases) { Text($0.title).tag($0) }
                 }
                 .disabled(!settings.doubleClickMaximize)
+                .searchAnchor("snap.restoreSize")
                 LabeledContent {
                     HStack(spacing: 10) {
                         Slider(value: $settings.windowGap, in: AppSettings.windowGapRange, step: 1)
@@ -133,6 +185,7 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("snap.gap")
                 Toggle(isOn: $settings.snapLayouts) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Snap Layouts")
@@ -141,6 +194,7 @@ struct SnappingTab: View {
                     }
                 }
                 .disabled(!settings.dragToSnap)
+                .searchAnchor("snap.layouts")
                 Toggle(isOn: $settings.zoomButtonLayouts) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Window menu on the green button")
@@ -148,6 +202,7 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("snap.zoomMenu")
                 Toggle(isOn: Binding(get: { !appleZoomMenuShown },
                                      set: { hide in
                                          AppleZoomMenu.setShown(!hide)
@@ -160,6 +215,7 @@ struct SnappingTab: View {
                     }
                 }
                 .disabled(!settings.zoomButtonLayouts)
+                .searchAnchor("snap.hideAppleMenu")
                 Toggle(isOn: $settings.snapAssist) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Snap Assist")
@@ -167,6 +223,7 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("snap.assist")
                 Toggle(isOn: $settings.cycleWidths) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Repeat ← / → to cycle widths")
@@ -174,6 +231,7 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("snap.cycle")
             }
 
             Section("Dock & Desktop") {
@@ -184,6 +242,7 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("snap.dockPreviews")
                 Toggle(isOn: $settings.dockClickMinimizes) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Click the Dock icon again to minimize")
@@ -191,6 +250,7 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("snap.dockClick")
                 Toggle(isOn: $settings.aeroShake) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Shake to minimize other windows")
@@ -198,6 +258,7 @@ struct SnappingTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("snap.shake")
             }
 
         }
@@ -291,6 +352,41 @@ struct ShortcutRecorder: View {
     }
 }
 
+// MARK: - Screenshot
+
+@MainActor
+struct ScreenshotTab: View {
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Windows-style screenshots", isOn: $settings.windowsScreenshot)
+                    .searchAnchor("shot.enable")
+                Picker(selection: Binding(
+                    get: { AppSettings.ScreenshotKeys(settings.shortcuts[.screenshot]) },
+                    set: { settings.setShortcut($0.shortcut, for: .screenshot) })) {
+                    ForEach(AppSettings.ScreenshotKeys.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("Shortcut")
+                        if settings.windowsScreenshot && settings.failedShortcuts.contains(.screenshot) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.yellow)
+                                .help("This shortcut is already taken by another app.")
+                        }
+                    }
+                }
+                .disabled(!settings.windowsScreenshot)
+                .searchAnchor("shot.shortcut")
+            } footer: {
+                FooterNote("Screenshots are automatically copied to your clipboard and saved to the default screenshot saving location.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
 // MARK: - Shortcuts
 
 @MainActor
@@ -299,16 +395,10 @@ struct ShortcutsTab: View {
 
     var body: some View {
         Form {
-            Section {
-                Picker("Alt-Tab switcher", selection: $settings.altTabTrigger) {
-                    ForEach(AppSettings.AltTabTrigger.allCases) { Text($0.title).tag($0) }
-                }
-                .disabled(!settings.altTabEnabled)
-            }
-
+            // Alt-Tab's shortcut is in the Alt-Tab tab, the screenshot's in the Screenshot tab.
             ForEach(SnapAction.groups) { group in
                 Section(group.title) {
-                    ForEach(group.actions) { action in
+                    ForEach(group.actions.filter { $0 != .screenshot }) { action in
                         LabeledContent {
                             ShortcutRecorder(action: action)
                         } label: {
@@ -321,6 +411,7 @@ struct ShortcutsTab: View {
                                 }
                             }
                         }
+                        .searchAnchor("shortcut.\(action.rawValue)")
                     }
                 }
             }
@@ -332,6 +423,7 @@ struct ShortcutsTab: View {
                     Spacer()
                     Button("Reset to Defaults") { settings.resetShortcuts() }
                 }
+                .searchAnchor("shortcuts.reset")
             }
         }
         .formStyle(.grouped)
@@ -348,10 +440,12 @@ struct AltTabTab: View {
         Form {
             Section {
                 Toggle("Enable Alt-Tab window switcher", isOn: $settings.altTabEnabled)
+                    .searchAnchor("alttab.enable")
                 Picker("Shortcut", selection: $settings.altTabTrigger) {
                     ForEach(AppSettings.AltTabTrigger.allCases) { Text($0.title).tag($0) }
                 }
                 .disabled(!settings.altTabEnabled)
+                .searchAnchor("alttab.trigger")
             } footer: {
                 FooterNote("Hold the modifier and press Tab to cycle through all open windows. Add ⇧ to go backwards, use the arrow keys or the mouse to pick a window, release the modifier to switch, Esc to cancel.")
             }
@@ -364,10 +458,13 @@ struct AltTabTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("alttab.allSpaces")
                 Toggle("Include minimized windows", isOn: $settings.altTabIncludeMinimized)
+                    .searchAnchor("alttab.minimized")
                 LabeledContent("While switching") {
                     Text("W close · M minimize").foregroundStyle(.secondary)
                 }
+                .searchAnchor("alttab.keys")
                 LabeledContent("Preview size") {
                     Slider(value: $settings.thumbnailWidth, in: AppSettings.thumbnailWidthRange, step: 10) {
                         EmptyView()
@@ -378,6 +475,7 @@ struct AltTabTab: View {
                     }
                     .frame(width: 260)
                 }
+                .searchAnchor("alttab.previewSize")
                 LabeledContent("App icon size") {
                     Slider(value: $settings.iconSize, in: AppSettings.iconSizeRange, step: 2) {
                         EmptyView()
@@ -388,6 +486,7 @@ struct AltTabTab: View {
                     }
                     .frame(width: 260)
                 }
+                .searchAnchor("alttab.iconSize")
             } header: {
                 Text("Switcher")
             } footer: {
@@ -485,8 +584,6 @@ struct GeneralTab: View {
                         .frame(width: 64, height: 64)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(appDisplayName).font(.title2.weight(.semibold))
-                        Text(appTagline)
-                            .font(.callout).foregroundStyle(.secondary)
                         Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
                             .font(.callout).foregroundStyle(.secondary)
                     }
@@ -505,6 +602,7 @@ struct GeneralTab: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
+                .searchAnchor("general.appearance")
             } header: {
                 Text("Appearance")
             } footer: {
@@ -519,6 +617,7 @@ struct GeneralTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("general.launchAtLogin")
                 .onChange(of: launchAtLogin) { _, enabled in
                     guard enabled != LoginItem.isRegistered else { return }
                     loginError = LoginItem.set(enabled)
@@ -542,7 +641,9 @@ struct GeneralTab: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("general.hideDock")
                 Toggle("Show icon in the menu bar", isOn: $settings.showMenuBarIcon)
+                    .searchAnchor("general.menuBar")
             } header: {
                 Text("Startup")
             } footer: {
@@ -558,12 +659,14 @@ struct GeneralTab: View {
                     _ = isTrusted(prompt: true)
                     openAccessibilitySettings()
                 }
+                .searchAnchor("general.accessibility")
                 PermissionRow(title: "Screen Recording",
                               detail: "Required for live window previews in Alt-Tab.",
                               granted: screenAccess) {
                     _ = CGRequestScreenCaptureAccess()
                     openScreenRecordingSettings()
                 }
+                .searchAnchor("general.screenRecording")
             }
 
             Section {
@@ -576,11 +679,13 @@ struct GeneralTab: View {
                     Spacer()
                     Button("Reset Permissions…") { resetPermissions() }
                 }
+                .searchAnchor("general.resetPermissions")
                 HStack {
                     Spacer()
                     Button("Relaunch") { relaunch() }
                     Button("Quit") { NSApp.terminate(nil) }
                 }
+                .searchAnchor("general.quit")
             }
         }
         .formStyle(.grouped)
@@ -641,6 +746,7 @@ struct UpdatesSection: View {
                         Text(lastCheckText).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .searchAnchor("general.updates")
                 HStack {
                     Spacer()
                     Button("Check for Updates…") { updates.checkForUpdates(nil) }
@@ -648,6 +754,7 @@ struct UpdatesSection: View {
             } else {
                 Text("Updates are off in this build (no update key). Download new versions from GitHub Releases.")
                     .font(.caption).foregroundStyle(.secondary)
+                .searchAnchor("general.updates")
             }
         } header: {
             Text("Updates")

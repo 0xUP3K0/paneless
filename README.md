@@ -4,8 +4,6 @@
 
 <h1 align="center">Paneless</h1>
 
-<p align="center"><b>Windows-style window management for macOS</b></p>
-
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-blue">
   <img alt="Apple Silicon & Intel" src="https://img.shields.io/badge/Apple%20Silicon%20%26%20Intel-universal-lightgrey">
@@ -28,6 +26,7 @@ Paneless brings the window-management habits you know from Windows to macOS: sna
 - **Dock previews:** point at a Dock icon to see its windows; click to switch, or close and minimize from the preview.
 - **Dock click to minimize:** click the active app's Dock icon to minimize it, click again to restore.
 - **Aero Shake:** shake a window while dragging it to minimize all others; shake again to bring them back.
+- **Windows-style screenshots** (⌘⇧S): the screen freezes and, like the Snipping Tool, you pick a rectangle, a freeform shape, a window or the full screen; only that is copied and saved.
 - **Show Desktop** (like Win + D) minimizes everything and brings it back with one shortcut.
 - **Double-click a title bar** to maximize or make the window smaller again.
 - Light/dark mode, launch at login, runs quietly in the background.
@@ -82,6 +81,7 @@ Since macOS 15, macOS has its own edge tiling. It reacts to the same screen edge
 | Bottom Left / Bottom Right | ⌃⌥ J / K | Center | ⌃⌥ C |
 | Next / Previous Display | ⌃⌥⌘ → / ← | Restore | ⌃⌥ ⌫ |
 | Show Desktop | ⌃⌥⌘ D | Alt-Tab | ⌥ Tab |
+| Screenshot (select an area) | ⌘⇧ S | | |
 
 All of them can be changed in **Settings → Shortcuts**.
 

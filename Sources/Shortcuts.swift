@@ -13,6 +13,7 @@ enum SnapAction: Int, CaseIterable, Identifiable {
     case maximize, center, restore
     case nextDisplay, previousDisplay
     case showDesktop
+    case screenshot
 
     var id: Int { rawValue }
     var storageKey: String { String(describing: self) }
@@ -38,6 +39,7 @@ enum SnapAction: Int, CaseIterable, Identifiable {
         case .nextDisplay: return "Next Display"
         case .previousDisplay: return "Previous Display"
         case .showDesktop: return "Show Desktop (minimize all)"
+        case .screenshot: return "Screenshot (select an area)"
         }
     }
 
@@ -64,6 +66,7 @@ enum SnapAction: Int, CaseIterable, Identifiable {
         case .nextDisplay: return Shortcut(kVK_RightArrow, co | cmdKey)
         case .previousDisplay: return Shortcut(kVK_LeftArrow, co | cmdKey)
         case .showDesktop: return Shortcut(kVK_ANSI_D, co | cmdKey)
+        case .screenshot: return Shortcut(kVK_ANSI_S, cmdKey | shiftKey) // like Win+Shift+S
         }
     }
 
@@ -73,7 +76,7 @@ enum SnapAction: Int, CaseIterable, Identifiable {
         SnapGroup(title: "Thirds", actions: [.leftThird, .centerThird, .rightThird, .leftTwoThirds, .rightTwoThirds]),
         SnapGroup(title: "Size & Position", actions: [.maximize, .center, .restore]),
         SnapGroup(title: "Displays", actions: [.nextDisplay, .previousDisplay]),
-        SnapGroup(title: "Desktop", actions: [.showDesktop]),
+        SnapGroup(title: "Desktop", actions: [.showDesktop, .screenshot]),
     ]
 }
 
